@@ -1,4 +1,5 @@
 import { SignalBadge } from "../common/SignalBadge";
+import FinalizationBadge from "../common/FinalizationBadge";
 import {
   FiDollarSign,
   FiBarChart2,
@@ -58,7 +59,7 @@ export const IpoCard = ({ ipo, onSelect }) => {
               {companyName}
             </h3>
 
-            <div className="flex items-center gap-2 mt-1">
+            <div className="flex flex-wrap items-center gap-2 mt-1">
               <span className="text-xs px-2 py-0.5 rounded bg-white/5 text-slate-400 border border-white/10">
                 {exchange}
               </span>
@@ -68,6 +69,8 @@ export const IpoCard = ({ ipo, onSelect }) => {
                   {ipoType === "MainBoard" ? "Mainboard" : "SME"}
                 </span>
               )}
+
+              <FinalizationBadge ipo={ipo} />
             </div>
             {negativeListingPossibility === "HIGH" && (
               <div className="mt-3 text-xs text-red-400 font-medium">

@@ -110,6 +110,8 @@ const createFinalizationService = ({
         errorMessage = error.message;
       }
 
+      const attemptedAt = nowProvider();
+
       const update = {
         finalizationLastAttemptAt: checkpoint.scheduledAt,
         finalizationLastError: errorMessage,
@@ -118,7 +120,7 @@ const createFinalizationService = ({
       if (hasCompleteFinalSnapshot(subscription)) {
         update.subscriptionDemand = buildSubscriptionSnapshot(
           subscription,
-          now,
+          attemptedAt,
         );
 
         update.finalizationLastError = null;
@@ -127,13 +129,13 @@ const createFinalizationService = ({
       if (checkpoint.isFinalCheckpoint) {
         if (hasCompleteFinalSnapshot(subscription)) {
           update.finalizationStatus = "COMPLETED";
-          update.finalSubscriptionCapturedAt = now;
+          update.finalSubscriptionCapturedAt = attemptedAt;
           update.nextFinalizationRetryAt = null;
           update.status = ipo.status === "LISTED" ? "LISTED" : "CLOSED";
         } else {
           update.finalizationStatus = "PENDING";
           update.nextFinalizationRetryAt = new Date(
-            now.getTime() + FINALIZATION_RETRY_MS,
+            attemptedAt.getTime() + FINALIZATION_RETRY_MS,
           );
         }
       }
@@ -204,24 +206,28 @@ const createFinalizationService = ({
         errorMessage = error.message;
       }
 
+      const attemptedAt = nowProvider();
+
       const update = hasCompleteFinalSnapshot(subscription)
         ? {
-            subscriptionDemand: buildSubscriptionSnapshot(subscription, now),
+            subscriptionDemand: buildSubscriptionSnapshot(
+              subscription,
+              attemptedAt,
+            ),
             finalizationStatus: "COMPLETED",
-            finalSubscriptionCapturedAt: now,
+            finalSubscriptionCapturedAt: attemptedAt,
             nextFinalizationRetryAt: null,
-            finalizationLastAttemptAt: now,
+            finalizationLastAttemptAt: attemptedAt,
             finalizationLastError: null,
             status: ipo.status === "LISTED" ? "LISTED" : "CLOSED",
           }
         : {
             nextFinalizationRetryAt: new Date(
-              now.getTime() + FINALIZATION_RETRY_MS,
+              attemptedAt.getTime() + FINALIZATION_RETRY_MS,
             ),
-            finalizationLastAttemptAt: now,
+            finalizationLastAttemptAt: attemptedAt,
             finalizationLastError: errorMessage,
           };
-
       const result = await IpoModel.findOneAndUpdate(
         {
           _id: ipo._id,

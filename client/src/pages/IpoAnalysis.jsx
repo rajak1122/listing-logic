@@ -5,6 +5,7 @@ import { SignalBadge } from "../components/common/SignalBadge";
 import { Navbar } from "../components/common/Navbar";
 import Footer from "../components/dashboard/Footer";
 import CompanyQuality from "../components/analysis/CompanyQuality";
+import FinalizationBadge from "../components/common/FinalizationBadge";
 
 const parseListingRange = (range) => {
   const match = String(range ?? "").match(
@@ -38,7 +39,8 @@ const IpoAnalysis = () => {
 
       try {
         const response = await axios.get(
-`${import.meta.env.VITE_API_BASE_URL || "https://listinglogic-api.onrender.com"}/api/ipos/${id}`,        );
+          `${import.meta.env.VITE_API_BASE_URL || "http://localhost:5000"}/api/ipos/${id}`,
+        );
         if (isMounted) setIpo(response.data?.data ?? null);
       } catch (error) {
         console.error("Failed to fetch IPO:", error);
@@ -169,6 +171,7 @@ const IpoAnalysis = () => {
                     {ipoType === "MainBoard" ? "Mainboard" : "SME"}
                   </span>
                 )}
+                <FinalizationBadge ipo={ipo} />
               </div>
               <p className="mt-2 text-xs text-slate-400 sm:text-sm">
                 Price band:{" "}
