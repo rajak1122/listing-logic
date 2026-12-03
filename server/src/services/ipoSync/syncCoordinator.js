@@ -6,7 +6,13 @@ const {
   releaseSyncLock,
 } = require("../syncLockService");
 
+const { createFinalizationService } = require("./finalizationService");
+
+const { processScheduledCheckpoints, processDueFinalizationRetries } =
+  createFinalizationService();
+
 const createFullSyncRunner = ({
+  syncFinalization = null,
   syncActive,
   syncClosed,
   acquireLock = null,
@@ -90,25 +96,38 @@ const createFullSyncRunner = ({
 
       console.log(`[IPO Sync] Started. Trigger: ${trigger}`);
 
+      // Phase 1: Discover and update IPO records.
+      // Normal subscription fetch is already skipped during finalization hours.
       const activeSyncedCount = await syncActive();
 
       if (lockLost) {
         throw new Error(
-          "Distributed sync lock was lost. Stopping before closed IPO sync.",
+          "Distributed sync lock was lost. Stopping before finalization.",
         );
       }
 
-      // Confirm ownership before starting the second phase.
+      // Phase 2: Run due strict subscription checkpoints.
+      const finalizationResult = syncFinalization
+        ? await syncFinalization()
+        : null;
+
+      if (lockLost) {
+        throw new Error(
+          "Distributed sync lock was lost during finalization checkpoint.",
+        );
+      }
+
+      // Confirm lock ownership before starting closed IPO processing.
       if (distributedLock && renewLock) {
         const renewed = await renewLock(distributedLock, { leaseMs });
 
         if (!renewed) {
           lockLost = true;
-
           throw new Error("Unable to confirm distributed sync lock ownership.");
         }
       }
 
+      // Phase 3: Continue closed IPO and listing-result tracking.
       const closedUpdatedCount = await syncClosed();
 
       if (lockLost) {
@@ -119,6 +138,7 @@ const createFullSyncRunner = ({
 
       return {
         skipped: false,
+        finalizationResult,
         activeSyncedCount,
         closedUpdatedCount,
         durationMs: Date.now() - startedAt,
@@ -156,6 +176,7 @@ const createFullSyncRunner = ({
 
 // Production sync runner uses the shared MongoDB lock.
 const runFullIpoSync = createFullSyncRunner({
+  syncFinalization: processScheduledCheckpoints,
   syncActive: syncActiveIposData,
   syncClosed: syncClosedIposData,
   acquireLock: acquireSyncLock,
@@ -163,4 +184,28 @@ const runFullIpoSync = createFullSyncRunner({
   releaseLock: releaseSyncLock,
 });
 
-module.exports = { createFullSyncRunner, runFullIpoSync };
+// Dedicated retry runner.
+// Uses the same distributed lock but does not run active or closed IPO sync.
+const runFinalizationRetries = createFullSyncRunner({
+  syncFinalization: async () => {
+    const checkpointResult = await processScheduledCheckpoints();
+    const retryResult = await processDueFinalizationRetries();
+
+    return {
+      checkpointResult,
+      retryResult,
+    };
+  },
+  syncActive: async () => 0,
+  syncClosed: async () => 0,
+
+  acquireLock: acquireSyncLock,
+  renewLock: renewSyncLock,
+  releaseLock: releaseSyncLock,
+});
+
+module.exports = {
+  createFullSyncRunner,
+  runFullIpoSync,
+  runFinalizationRetries,
+};

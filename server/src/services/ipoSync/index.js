@@ -18,8 +18,11 @@ const {
   backfillClosedIpoListingDates,
   backfillClosedIpoScripCodes,
 } = require("./backfillService");
-const { createFullSyncRunner, runFullIpoSync } = require("./syncCoordinator");
-
+const {
+  createFullSyncRunner,
+  runFullIpoSync,
+  runFinalizationRetries,
+} = require("./syncCoordinator");
 module.exports = {
   syncActiveIposData,
   syncClosedIposData,
@@ -35,4 +38,5 @@ module.exports = {
   mergeFinancialSnapshot,
   mergeFinancialHistory,
   createFullSyncRunner,
+  runFinalizationRetries,
 };

@@ -130,7 +130,7 @@ const startServer = async () => {
 // ==========================================
 
 const stopServer = async () => {
-  stopCronJobs();
+  await stopCronJobs();
 
   if (httpServer) {
     await new Promise((resolve) => {
