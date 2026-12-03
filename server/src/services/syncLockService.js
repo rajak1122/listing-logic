@@ -78,6 +78,7 @@ const renewSyncLock = async (lock, { leaseMs = DEFAULT_LEASE_MS } = {}) => {
     {
       lockKey: lock.lockKey,
       ownerToken: lock.ownerToken,
+      expiresAt: { $gt: now },
     },
     {
       $set: {

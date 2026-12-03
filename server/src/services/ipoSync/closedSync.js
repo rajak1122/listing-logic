@@ -3,7 +3,6 @@ const Ipo = require("../../models/Ipo");
 const {
   fetchOpenIpos,
   fetchBseIpoList,
-  fetchBseSubscription,
   fetchBseSecurityCode,
 } = require("../scraperService");
 const { fetchBseListingDayPrice } = require("../bseListingPriceService");
@@ -13,7 +12,6 @@ const {
   isFiniteNumericValue,
   isValidListingPrice,
   parseGmpValue,
-  mergeSubscriptionDemand,
   mergeFinancialSnapshot,
   mergeFinancialHistory,
 } = require("./dataMerge");
@@ -162,45 +160,6 @@ const syncClosedIposData = async () => {
       });
 
       updatedCount++;
-    }
-
-    // --------------------------------
-    // 3C. Refresh subscription data
-    // --------------------------------
-    const ipoNumber = ipo.bseIpoNumber;
-
-    console.log(`[Subscription] ${ipo.companyName} → IPO_NO: ${ipoNumber}`);
-
-    if (ipoNumber) {
-      const subscription = await fetchBseSubscription(ipoNumber);
-
-      // console.log(
-      //   `[Subscription] ${ipo.companyName} → Response:`,
-      //   subscription,
-      // );
-
-      if (subscription) {
-        await Ipo.findOneAndUpdate(
-          { _id: ipo._id },
-          {
-            subscriptionDemand: mergeSubscriptionDemand(
-              ipo.subscriptionDemand,
-              subscription,
-            ),
-            lastSynced: new Date(),
-          },
-          {
-            returnDocument: "after",
-            runValidators: true,
-          },
-        );
-
-        updatedCount++;
-      } else {
-        console.warn(
-          `[Subscription] ${ipo.companyName}: BSE returned no usable values; keeping stored subscription snapshot`,
-        );
-      }
     }
 
     // --------------------------------

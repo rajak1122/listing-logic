@@ -86,6 +86,41 @@ const ipoSchema = new mongoose.Schema(
     openDate: { type: Date, default: null },
     closeDate: { type: Date, default: null },
     tentativeListingDate: { type: Date, default: null },
+    // IPO closing and final subscription snapshot lifecycle.
+    closingTime: {
+      type: String,
+      default: "17:00",
+      validate: {
+        validator: (value) => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value),
+        message: "Closing time must be in HH:mm format.",
+      },
+    },
+
+    finalizationStatus: {
+      type: String,
+      enum: ["NOT_STARTED", "PENDING", "COMPLETED"],
+      default: "NOT_STARTED",
+    },
+
+    finalSubscriptionCapturedAt: {
+      type: Date,
+      default: null,
+    },
+
+    nextFinalizationRetryAt: {
+      type: Date,
+      default: null,
+    },
+
+    finalizationLastAttemptAt: {
+      type: Date,
+      default: null,
+    },
+
+    finalizationLastError: {
+      type: String,
+      default: null,
+    },
     bseIpoNumber: { type: String, default: null, trim: true },
     bseIpoDirectoryCode: {
       type: String,

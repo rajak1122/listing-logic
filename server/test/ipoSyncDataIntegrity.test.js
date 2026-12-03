@@ -15,6 +15,11 @@ const {
   createFullSyncRunner,
 } = require("../src/services/ipoSyncService");
 
+const {
+  getIpoClosingAt,
+  isFinalizationMonitoringWindow,
+} = require("../src/services/ipoSync/activeSync");
+
 // ==========================================
 // GMP SNAPSHOT TESTS
 // ==========================================
@@ -342,6 +347,22 @@ test("Date parser: explicit timezone is respected", () => {
   assert.equal(result.toISOString(), "2026-11-25T05:00:00.000Z");
 });
 
+test("Date parser: explicit timezone close date includes the full IST day", () => {
+  const result = parseSourceDate("2026-11-29T18:30:00.000Z", {
+    endOfDay: true,
+  });
+
+  assert.equal(result.toISOString(), "2026-11-30T18:29:59.999Z");
+});
+
+test("Date parser: Date object close date includes the full IST day", () => {
+  const result = parseSourceDate(new Date("2026-11-29T18:30:00.000Z"), {
+    endOfDay: true,
+  });
+
+  assert.equal(result.toISOString(), "2026-11-30T18:29:59.999Z");
+});
+
 // ==========================================
 // SYNC LOCK TESTS
 // ==========================================
@@ -509,4 +530,92 @@ test("Sync runner: releases distributed lock after a failed sync", async () => {
   await assert.rejects(runner(), /Simulated sync failure/);
 
   assert.equal(released, true);
+});
+
+// ==========================================
+// IPO FINALIZATION TIMING TESTS
+// ==========================================
+
+const sampleCloseDate = new Date("2026-12-02T18:29:59.999Z");
+
+test("Finalization: default closing time resolves to 5 PM IST", () => {
+  const result = getIpoClosingAt(sampleCloseDate);
+
+  assert.equal(result.toISOString(), "2026-12-02T11:30:00.000Z");
+});
+
+test("Finalization: monitoring starts exactly 90 minutes before closing", () => {
+  const beforeWindow = new Date("2026-12-02T09:59:59.999Z");
+  const windowStart = new Date("2026-12-02T10:00:00.000Z");
+
+  assert.equal(
+    isFinalizationMonitoringWindow(beforeWindow, sampleCloseDate, "17:00"),
+    false,
+  );
+
+  assert.equal(
+    isFinalizationMonitoringWindow(windowStart, sampleCloseDate, "17:00"),
+    true,
+  );
+});
+
+test("Finalization: monitoring remains active after 3:30 PM", () => {
+  const now = new Date("2026-12-02T11:00:00.000Z");
+
+  assert.equal(
+    isFinalizationMonitoringWindow(now, sampleCloseDate, "17:00"),
+    true,
+  );
+});
+
+test("Finalization: custom closing time is respected", () => {
+  const result = getIpoClosingAt(sampleCloseDate, "16:30");
+
+  assert.equal(result.toISOString(), "2026-12-02T11:00:00.000Z");
+
+  const monitoringStart = new Date("2026-12-02T09:30:00.000Z");
+
+  assert.equal(
+    isFinalizationMonitoringWindow(monitoringStart, sampleCloseDate, "16:30"),
+    true,
+  );
+});
+
+test("Finalization: invalid closing time is rejected", () => {
+  assert.equal(getIpoClosingAt(sampleCloseDate, "25:90"), null);
+
+  assert.equal(
+    isFinalizationMonitoringWindow(
+      new Date("2026-12-02T10:00:00.000Z"),
+      sampleCloseDate,
+      "25:90",
+    ),
+    false,
+  );
+});
+
+test("Sync runner: discovers IPOs before running finalization checkpoints", async () => {
+  const calls = [];
+
+  const runner = createFullSyncRunner({
+    syncActive: async () => {
+      calls.push("active");
+      return 2;
+    },
+
+    syncFinalization: async () => {
+      calls.push("finalization");
+      return { checked: 1, succeeded: 1, failed: 0 };
+    },
+
+    syncClosed: async () => {
+      calls.push("closed");
+      return 1;
+    },
+  });
+
+  const result = await runner({ trigger: "test" });
+
+  assert.deepEqual(calls, ["active", "finalization", "closed"]);
+  assert.equal(result.finalizationResult.succeeded, 1);
 });

@@ -2,6 +2,29 @@
 
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 
+const endOfIstDay = (value) => {
+  const date = value instanceof Date ? value : new Date(value);
+
+  if (Number.isNaN(date.getTime())) return null;
+
+  // Determine the calendar date in IST.
+  const istDate = new Date(date.getTime() + IST_OFFSET_MS);
+
+  // Set the date to 11:59:59.999 PM IST.
+  const utcMilliseconds =
+    Date.UTC(
+      istDate.getUTCFullYear(),
+      istDate.getUTCMonth(),
+      istDate.getUTCDate(),
+      23,
+      59,
+      59,
+      999,
+    ) - IST_OFFSET_MS;
+
+  return new Date(utcMilliseconds);
+};
+
 const MONTH_NAMES = {
   jan: 1,
   january: 1,
@@ -34,12 +57,17 @@ const parseSourceDate = (value, { endOfDay = false } = {}) => {
   }
 
   if (value instanceof Date) {
-    return Number.isNaN(value.getTime()) ? null : new Date(value.getTime());
+    if (Number.isNaN(value.getTime())) return null;
+
+    return endOfDay ? endOfIstDay(value) : new Date(value.getTime());
   }
 
   if (typeof value === "number") {
     const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? null : date;
+
+    if (Number.isNaN(date.getTime())) return null;
+
+    return endOfDay ? endOfIstDay(date) : date;
   }
 
   const input = String(value).trim();
@@ -53,7 +81,10 @@ const parseSourceDate = (value, { endOfDay = false } = {}) => {
 
   if (hasExplicitTimezone) {
     const date = new Date(input);
-    return Number.isNaN(date.getTime()) ? null : date;
+
+    if (Number.isNaN(date.getTime())) return null;
+
+    return endOfDay ? endOfIstDay(date) : date;
   }
 
   const createIstDate = (

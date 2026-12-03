@@ -809,12 +809,172 @@ const fetchBseSubscription = async (ipoNo) => {
   };
 };
 
+/**
+ * Fetch a complete final IPO subscription snapshot.
+ *
+ * Unlike the regular fetcher, this method accepts data from one endpoint only.
+ * It never combines partial values across endpoints.
+ */
+
+const hasAllExplicitSubscriptionCategories = (rows) => {
+  if (!Array.isArray(rows) || !rows.length) return false;
+
+  const labels = rows.map((row) => {
+    const explicit = getBseField(row, [
+      "col2",
+      "category",
+      "categoryName",
+      "investorCategory",
+      "investorType",
+      "applicantCategory",
+      "categoryDescription",
+      "particulars",
+      "description",
+      "name",
+    ]);
+
+    if (explicit !== null) {
+      return normalizeBseKey(String(explicit));
+    }
+
+    return Object.entries(row)
+      .filter(
+        ([key, value]) =>
+          typeof value === "string" &&
+          !/(?:date|time|srno|serial|col\d+)/i.test(key),
+      )
+      .map(([, value]) => value.trim())
+      .filter(Boolean)
+      .map(normalizeBseKey)
+      .join("");
+  });
+
+  const hasQib = labels.some(
+    (label) =>
+      label.includes("qualifiedinstitutional") ||
+      label === "qib" ||
+      label.startsWith("qib("),
+  );
+
+  const hasNii = labels.some(
+    (label) =>
+      label.includes("noninstitutional") ||
+      label === "nii" ||
+      label.startsWith("nii") ||
+      label.includes("hni"),
+  );
+
+  const hasRetail = labels.some(
+    (label) =>
+      !label.includes("noninstitutional") &&
+      (label.includes("individualinvestor") ||
+        label.includes("retail") ||
+        label === "rii"),
+  );
+
+  const hasTotal = labels.some(
+    (label) =>
+      label === "total" ||
+      label.startsWith("total") ||
+      label === "overall" ||
+      label.includes("overallsubscription"),
+  );
+
+  return hasQib && hasNii && hasRetail && hasTotal;
+};
+
+const fetchBseFinalSubscription = async (ipoNo) => {
+  if (ipoNo === null || ipoNo === undefined || String(ipoNo).trim() === "") {
+    return null;
+  }
+
+  const sanitizedIpoNo = String(ipoNo)
+    .replace(/\s+/g, "")
+    .replace(/\([^)]*\)/g, "")
+    .trim();
+
+  const headers = {
+    Accept: "application/json, text/plain, */*",
+    "Accept-Language": "en-US,en;q=0.9,ta;q=0.8",
+    Origin: "https://www.bseindia.com",
+    Referer: "https://www.bseindia.com/",
+    "User-Agent":
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1",
+  };
+
+  const endpoints = [
+    {
+      name: "current-category-demand",
+      url: "https://api.bseindia.com/BseIndiaAPI/api/Pubissues_GetBkbldgCatdem_PAR_bbnew_ng/w",
+    },
+    {
+      name: "cumulative-category-demand",
+      url: "https://api.bseindia.com/BseIndiaAPI/api/Pubissues_BBS_CumultveCatdem_ng/w",
+    },
+  ];
+
+  for (const endpoint of endpoints) {
+    try {
+      const response = await axios.get(endpoint.url, {
+        insecureHTTPParser: true,
+        params: { IPO_NO: sanitizedIpoNo },
+        headers,
+        timeout: 12000,
+      });
+
+      const rows = extractBseSubscriptionRows(response.data);
+      const parsed = parseBseSubscriptionRows(rows);
+
+      const hasCompleteSnapshot =
+        hasAllExplicitSubscriptionCategories(rows) &&
+        parsed &&
+        ["qib", "nii", "retail", "total"].every((key) =>
+          Number.isFinite(parsed[key]),
+        );
+
+      if (!hasCompleteSnapshot) {
+        console.warn(
+          `[BSE Final Subscription] IPO ${sanitizedIpoNo} ${endpoint.name}: incomplete snapshot; trying next endpoint`,
+        );
+        continue;
+      }
+
+      console.log(
+        `[BSE Final Subscription] IPO ${sanitizedIpoNo}: complete snapshot received from ${endpoint.name}`,
+      );
+
+      return {
+        ...parsed,
+        QIB: parsed.qib,
+        NII: parsed.nii,
+        RII: parsed.retail,
+        Overall: parsed.total,
+        source: "BSE",
+        sourceEndpoint: endpoint.name,
+      };
+    } catch (error) {
+      console.warn(
+        `[BSE Final Subscription] IPO ${sanitizedIpoNo} ${endpoint.name} failed: ${
+          error.response?.status || error.code || error.message
+        }`,
+      );
+    }
+  }
+
+  console.warn(
+    `[BSE Final Subscription] IPO ${sanitizedIpoNo}: no complete snapshot available`,
+  );
+
+  return null;
+};
+
 module.exports = {
   fetchOpenIpos,
   fetchBseIpoList,
   normalizeCompanyName,
   findBseIpo,
   fetchBseSubscription,
+  fetchBseFinalSubscription,
   extractBseSubscriptionRows,
   parseBseSubscriptionRows,
   fetchBseSecurityCode,

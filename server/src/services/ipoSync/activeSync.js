@@ -23,6 +23,57 @@ const {
   promoteToListedIfComplete,
 } = require("./listingLifecycle");
 
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+const FINALIZATION_MONITORING_LEAD_MS = 90 * 60 * 1000;
+
+const getIpoClosingAt = (closeDate, closingTime = "17:00") => {
+  if (!closeDate) return null;
+
+  const parsedDate =
+    closeDate instanceof Date ? closeDate : new Date(closeDate);
+
+  if (Number.isNaN(parsedDate.getTime())) return null;
+
+  const [hours, minutes] = String(closingTime).split(":").map(Number);
+
+  if (
+    !Number.isInteger(hours) ||
+    !Number.isInteger(minutes) ||
+    hours < 0 ||
+    hours > 23 ||
+    minutes < 0 ||
+    minutes > 59
+  ) {
+    return null;
+  }
+
+  // closeDate represents the end of its IST calendar day.
+  const istDate = new Date(parsedDate.getTime() + IST_OFFSET_MS);
+
+  const closingTimestamp =
+    Date.UTC(
+      istDate.getUTCFullYear(),
+      istDate.getUTCMonth(),
+      istDate.getUTCDate(),
+      hours,
+      minutes,
+    ) - IST_OFFSET_MS;
+
+  return new Date(closingTimestamp);
+};
+
+const isFinalizationMonitoringWindow = (now, closeDate, closingTime) => {
+  const closingAt = getIpoClosingAt(closeDate, closingTime);
+
+  if (!closingAt) return false;
+
+  const monitoringStartsAt = new Date(
+    closingAt.getTime() - FINALIZATION_MONITORING_LEAD_MS,
+  );
+
+  return now >= monitoringStartsAt;
+};
+
 const syncActiveIposData = async () => {
   // --------------------------------
   // 1. Fetch IPO sources
@@ -64,8 +115,37 @@ const syncActiveIposData = async () => {
     // --------------------------------
     // 3. Fetch current subscription data
     // --------------------------------
-    const subscription = await fetchBseSubscription(matchedBseIpo.IPO_NO);
+    const now = new Date();
 
+    const openDate = parseSourceDate(matchedBseIpo.Start_Dt);
+
+    const closeDate =
+      parseSourceDate(matchedBseIpo.End_Dt, { endOfDay: true }) ||
+      existingIpo?.closeDate ||
+      null;
+
+    const closingTime = existingIpo?.closingTime || "17:00";
+
+    const finalizationWindowStarted = isFinalizationMonitoringWindow(
+      now,
+      closeDate,
+      closingTime,
+    );
+
+    const shouldFetchNormalSubscription =
+      existingIpo?.status !== "CLOSED" &&
+      existingIpo?.finalizationStatus !== "COMPLETED" &&
+      !finalizationWindowStarted;
+
+    let subscription = null;
+
+    if (shouldFetchNormalSubscription) {
+      subscription = await fetchBseSubscription(matchedBseIpo.IPO_NO);
+    } else {
+      console.log(
+        `[Subscription Skip] ${item.companyName}: finalization monitoring is active`,
+      );
+    }
     // --------------------------------
     // 4. Fetch company financials
     // --------------------------------
@@ -164,17 +244,18 @@ const syncActiveIposData = async () => {
     // --------------------------------
     const gmpValue = resolveGmpValue(item.gmp, existingIpo?.gmpData);
 
-    const now = new Date();
-
     let ipoStatus = "ACTIVE";
-
-    const openDate = parseSourceDate(matchedBseIpo.Start_Dt);
-
-    const closeDate = parseSourceDate(matchedBseIpo.End_Dt, { endOfDay: true });
 
     if (openDate && now < openDate) {
       ipoStatus = "UPCOMING";
-    } else if (closeDate && now > closeDate) {
+    }
+
+    // Never automatically close an IPO.
+    // Finalization service will set CLOSED only after a successful final snapshot.
+    if (
+      existingIpo?.status === "CLOSED" ||
+      existingIpo?.finalizationStatus === "COMPLETED"
+    ) {
       ipoStatus = "CLOSED";
     }
 
@@ -263,32 +344,12 @@ const syncActiveIposData = async () => {
 
     syncedCount++;
   }
-  await closeExpiredActiveIpos();
 
   return syncedCount;
 };
 
-const closeExpiredActiveIpos = async () => {
-  const now = new Date();
-
-  const result = await Ipo.updateMany(
-    {
-      status: "ACTIVE",
-      closeDate: { $lt: now },
-    },
-    {
-      $set: {
-        status: "CLOSED",
-        updatedAt: now,
-      },
-    },
-  );
-
-  console.log(
-    `[Status Update] ${result.modifiedCount} IPOs moved ACTIVE → CLOSED`,
-  );
-
-  return result.modifiedCount;
+module.exports = {
+  syncActiveIposData,
+  getIpoClosingAt,
+  isFinalizationMonitoringWindow,
 };
-
-module.exports = { syncActiveIposData, closeExpiredActiveIpos };
