@@ -10,6 +10,18 @@ const CHECKPOINT_INTERVAL_MS = 30 * 60 * 1000;
 const MONITORING_LEAD_MS = 90 * 60 * 1000;
 const FINALIZATION_RETRY_MS = 10 * 60 * 1000;
 
+const isFinalizationRetryWindowOpen = (date) => {
+  const hour = Number(
+    new Intl.DateTimeFormat("en-IN", {
+      timeZone: "Asia/Kolkata",
+      hour: "2-digit",
+      hourCycle: "h23",
+    }).format(date),
+  );
+
+  return hour >= 17;
+};
+
 const hasCompleteFinalSnapshot = (subscription) =>
   subscription &&
   ["qib", "nii", "retail", "total"].every((key) =>
@@ -180,6 +192,14 @@ const createFinalizationService = ({
 
   const processDueFinalizationRetries = async () => {
     const now = nowProvider();
+
+    if (!isFinalizationRetryWindowOpen(now)) {
+      return {
+        checked: 0,
+        succeeded: 0,
+        failed: 0,
+      };
+    }
 
     const pendingIpos = await IpoModel.find({
       finalizationStatus: "PENDING",

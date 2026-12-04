@@ -35,12 +35,15 @@ const shouldRunFullIpoSync = (date = new Date()) => {
   const currentHour = Number(hour);
   const currentMinute = Number(minute);
 
-  const isScheduledMinute = currentMinute === 0 || currentMinute === 30;
+  // Allow the worker to start within 10 minutes of each scheduled slot.
+  const isScheduledMinute =
+    (currentMinute >= 0 && currentMinute < 10) ||
+    (currentMinute >= 30 && currentMinute < 40);
 
   // Existing schedule: 09:00–17:30, plus the final 18:00 run.
   const isScheduledHour =
     (currentHour >= 9 && currentHour <= 17) ||
-    (currentHour === 18 && currentMinute === 0);
+    (currentHour === 18 && currentMinute < 10);
 
   return isWeekday && isScheduledMinute && isScheduledHour;
 };
