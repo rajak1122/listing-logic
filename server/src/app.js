@@ -9,8 +9,6 @@ const connectDB = require("./config/db");
 const ipoRoutes = require("./routes/ipoRoutes");
 const adminRoutes = require("./routes/adminRoutes");
 
-const { initCronJobs, stopCronJobs } = require("./jobs/cronScheduler");
-
 const app = express();
 
 const PORT = process.env.PORT || 5000;
@@ -106,10 +104,7 @@ const startServer = async () => {
   // 1. Wait until MongoDB is connected.
   await connectDB();
 
-  // 2. Start cron only after database is ready.
-  initCronJobs();
-
-  // 3. Start accepting HTTP requests.
+  // 2. Start accepting HTTP requests.
   httpServer = await new Promise((resolve, reject) => {
     const server = app.listen(PORT, () => {
       console.log(
@@ -130,8 +125,6 @@ const startServer = async () => {
 // ==========================================
 
 const stopServer = async () => {
-  await stopCronJobs();
-
   if (httpServer) {
     await new Promise((resolve) => {
       httpServer.close(resolve);
