@@ -8,6 +8,8 @@ const {
 
 const { createFinalizationService } = require("./finalizationService");
 
+const { processDueListingRetries } = require("./listingRetryService");
+
 const { processScheduledCheckpoints, processDueFinalizationRetries } =
   createFinalizationService();
 
@@ -189,11 +191,15 @@ const runFullIpoSync = createFullSyncRunner({
 const runFinalizationRetries = createFullSyncRunner({
   syncFinalization: async () => {
     const checkpointResult = await processScheduledCheckpoints();
+
     const retryResult = await processDueFinalizationRetries();
+
+    const listingRetryResult = await processDueListingRetries();
 
     return {
       checkpointResult,
       retryResult,
+      listingRetryResult,
     };
   },
   syncActive: async () => 0,

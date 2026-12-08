@@ -1,25 +1,13 @@
 const Ipo = require("../../models/Ipo");
 
-const {
-  fetchOpenIpos,
-  fetchBseIpoList,
-  fetchBseSecurityCode,
-} = require("../scraperService");
-const { fetchBseListingDayPrice } = require("../bseListingPriceService");
+const { fetchOpenIpos, fetchBseIpoList } = require("../scraperService");
 const { fetchCompanyFinancialsWithFallback } = require("./financialService");
-const { parseSourceDate } = require("./dateUtils");
 const {
-  isFiniteNumericValue,
-  isValidListingPrice,
   parseGmpValue,
   mergeFinancialSnapshot,
   mergeFinancialHistory,
 } = require("./dataMerge");
-const {
-  calculateListingGain,
-  promoteToListedIfComplete,
-  scheduleListingRetry,
-} = require("./listingLifecycle");
+const { promoteToListedIfComplete } = require("./listingLifecycle");
 
 const syncClosedIposData = async () => {
   // LISTED is terminal: no repeated GMP/subscription/financial sync for it.
@@ -161,144 +149,8 @@ const syncClosedIposData = async () => {
 
       updatedCount++;
     }
-
-    // --------------------------------
-    // 3D. Discover and persist BSE security code
-    // --------------------------------
-    const listingCheckNow = new Date();
-
-    const listingRetryDue =
-      !ipo.nextListingRetryAt ||
-      new Date(ipo.nextListingRetryAt) <= listingCheckNow;
-
-    let actualBseScripCode = String(ipo.bseScripCode || "").trim();
-
-    // Discover security code once the listing date is reached.
-    if (
-      ipo.tentativeListingDate &&
-      parseSourceDate(ipo.tentativeListingDate) <= listingCheckNow &&
-      !/^\d{6}$/.test(actualBseScripCode) &&
-      listingRetryDue
-    ) {
-      const discoveredCode = await fetchBseSecurityCode(ipo.companyName, {
-        symbol: ipo.symbol,
-        isin: ipo.isin,
-      });
-
-      if (/^\d{6}$/.test(String(discoveredCode || ""))) {
-        actualBseScripCode = String(discoveredCode);
-
-        await Ipo.findOneAndUpdate(
-          { _id: ipo._id },
-          {
-            $set: {
-              bseScripCode: actualBseScripCode,
-              bseIpoDirectoryCode: ipo.bseIpoDirectoryCode,
-              nextListingRetryAt: null,
-              updatedAt: new Date(),
-            },
-          },
-          {
-            returnDocument: "after",
-            runValidators: true,
-          },
-        );
-
-        ipo.bseScripCode = actualBseScripCode;
-        ipo.nextListingRetryAt = null;
-
-        console.log(
-          `[BSE SECURITY SAVED] ${ipo.companyName} → ${actualBseScripCode}`,
-        );
-      } else {
-        await scheduleListingRetry(
-          ipo,
-          "BSE security code not available yet",
-          30 * 60 * 1000,
-        );
-      }
-    }
-
-    // --------------------------------
-    // 3E. Capture actual listing price
-    // --------------------------------
-
-    const listingDateReached =
-      ipo.tentativeListingDate &&
-      new Date(ipo.tentativeListingDate) <= listingCheckNow;
-
-    const validSecurityCode = /^\d{6}$/.test(actualBseScripCode);
-
-    if (
-      listingDateReached &&
-      validSecurityCode &&
-      isValidListingPrice(ipo.upperPriceBand) &&
-      !isValidListingPrice(ipo.actualListingPrice) &&
-      listingRetryDue
-    ) {
-      console.log(
-        `[Listing Update] Checking ${ipo.companyName} → BSE ${actualBseScripCode}`,
-      );
-
-      // Fetch listing-day opening price from BSE Scrip Header API.
-      let listingData = null;
-
-      try {
-        listingData = await fetchBseListingDayPrice(
-          actualBseScripCode,
-          ipo.tentativeListingDate,
-        );
-      } catch (error) {
-        console.warn(
-          `[Listing Update] ${ipo.companyName}: BSE listing price unavailable - ${error.message}`,
-        );
-      }
-
-      const actualListingPrice = isValidListingPrice(listingData?.openingPrice)
-        ? Number(listingData.openingPrice)
-        : null;
-
-      const actualListingGain =
-        actualListingPrice !== null
-          ? calculateListingGain(actualListingPrice, ipo.upperPriceBand)
-          : null;
-
-      if (
-        isValidListingPrice(actualListingPrice) &&
-        isFiniteNumericValue(actualListingGain)
-      ) {
-        await Ipo.findOneAndUpdate(
-          { _id: ipo._id },
-          {
-            $set: {
-              bseScripCode: actualBseScripCode,
-              actualListingPrice,
-              actualListingGain,
-              status: "LISTED",
-              nextListingRetryAt: null,
-              lastSynced: new Date(),
-              updatedAt: new Date(),
-            },
-          },
-          {
-            returnDocument: "after",
-            runValidators: true,
-          },
-        );
-
-        updatedCount++;
-
-        console.log(
-          `[Listing Update] ${ipo.companyName} → LISTED: opening ₹${actualListingPrice}, gain ${actualListingGain.toFixed(2)}%`,
-        );
-      } else {
-        await scheduleListingRetry(
-          ipo,
-          "BSE listing-day Scrip Header data unavailable or opening price invalid",
-        );
-      }
-    }
   }
+  return updatedCount;
 };
 
 module.exports = { syncClosedIposData };

@@ -143,6 +143,11 @@ const ipoSchema = new mongoose.Schema(
     actualListingGain: { type: Number, default: null },
     // Throttle retries when an IPO has closed but exchange listing data is not available yet.
     nextListingRetryAt: { type: Date, default: null },
+    // Separate retry schedule for BSE security-code discovery.
+    nextBseSecurityRetryAt: {
+      type: Date,
+      default: null,
+    },
 
     // Current financial snapshot. Unknown values remain null, not zero.
     financials: {

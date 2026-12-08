@@ -5,9 +5,7 @@ const {
   fetchBseIpoList,
   findBseIpo,
   fetchBseSubscription,
-  fetchBseSecurityCode,
 } = require("../scraperService");
-const { fetchBseListingDayPrice } = require("../bseListingPriceService");
 const { fetchCompanyFinancialsWithFallback } = require("./financialService");
 const { parseSourceDate } = require("./dateUtils");
 const {
@@ -18,10 +16,7 @@ const {
   mergeFinancialSnapshot,
   mergeFinancialHistory,
 } = require("./dataMerge");
-const {
-  calculateListingGain,
-  promoteToListedIfComplete,
-} = require("./listingLifecycle");
+const { promoteToListedIfComplete } = require("./listingLifecycle");
 
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 const FINALIZATION_MONITORING_LEAD_MS = 90 * 60 * 1000;
@@ -188,43 +183,6 @@ const syncActiveIposData = async () => {
     let actualListingGain = isFiniteNumericValue(existingIpo?.actualListingGain)
       ? Number(existingIpo.actualListingGain)
       : null;
-
-    const parsedTentativeListingDate = parseSourceDate(tentativeListingDate);
-    const listingDateHasPassed =
-      parsedTentativeListingDate &&
-      !Number.isNaN(parsedTentativeListingDate.getTime()) &&
-      parsedTentativeListingDate <= new Date();
-
-    if (
-      listingDateHasPassed &&
-      !isValidListingPrice(actualListingPrice) &&
-      upperPriceBand > 0
-    ) {
-      // BSE IPO catalogue codes can be short IPO identifiers, not market
-      // security codes. Use only six-digit security codes for market-price APIs.
-      let actualBseScripCode = resolvedBseScripCode;
-      if (!/^\d{6}$/.test(String(actualBseScripCode || ""))) {
-        actualBseScripCode = await fetchBseSecurityCode(item.companyName);
-      }
-      if (/^\d{6}$/.test(String(actualBseScripCode || ""))) {
-        resolvedBseScripCode = String(actualBseScripCode);
-        const listingData = await fetchBseListingDayPrice(
-          actualBseScripCode,
-          parsedTentativeListingDate,
-        );
-
-        if (isValidListingPrice(listingData?.openingPrice)) {
-          actualListingPrice = Number(listingData.openingPrice);
-        }
-      }
-
-      if (isValidListingPrice(actualListingPrice)) {
-        actualListingGain = calculateListingGain(
-          actualListingPrice,
-          upperPriceBand,
-        );
-      }
-    }
 
     // --------------------------------
     // 6. Prepare issue size

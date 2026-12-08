@@ -2,6 +2,26 @@ const Ipo = require("../../models/Ipo");
 
 const { isFiniteNumericValue, isValidListingPrice } = require("./dataMerge");
 
+const RETRY_INTERVAL_MS = 10 * 60 * 1000;
+
+const getNextRetryAt = (date = new Date()) => {
+  return new Date(
+    (Math.floor(date.getTime() / RETRY_INTERVAL_MS) + 1) * RETRY_INTERVAL_MS,
+  );
+};
+
+const isListingPriceRetryWindowOpen = (date = new Date()) => {
+  const hour = Number(
+    new Intl.DateTimeFormat("en-IN", {
+      timeZone: "Asia/Kolkata",
+      hour: "2-digit",
+      hourCycle: "h23",
+    }).format(date),
+  );
+
+  return hour >= 10;
+};
+
 const calculateListingGain = (listingPrice, issuePrice) => {
   if (!isValidListingPrice(listingPrice) || !isValidListingPrice(issuePrice))
     return null;
@@ -65,9 +85,47 @@ const scheduleListingRetry = async (
   );
 };
 
+const scheduleBseSecurityRetry = async (ipo, reason) => {
+  const nextBseSecurityRetryAt = getNextRetryAt();
+
+  await Ipo.findOneAndUpdate(
+    { _id: ipo._id },
+    {
+      nextBseSecurityRetryAt,
+      updatedAt: new Date(),
+    },
+    { returnDocument: "after", runValidators: true },
+  );
+
+  console.log(
+    `[BSE Security Retry] ${ipo.companyName} → ${reason}; next retry at ${nextBseSecurityRetryAt.toISOString()}`,
+  );
+};
+
+const scheduleListingPriceRetry = async (ipo, reason) => {
+  const nextListingRetryAt = getNextRetryAt();
+
+  await Ipo.findOneAndUpdate(
+    { _id: ipo._id },
+    {
+      nextListingRetryAt,
+      updatedAt: new Date(),
+    },
+    { returnDocument: "after", runValidators: true },
+  );
+
+  console.log(
+    `[Listing Price Retry] ${ipo.companyName} → ${reason}; next retry at ${nextListingRetryAt.toISOString()}`,
+  );
+};
+
 module.exports = {
   calculateListingGain,
   hasCompleteListingResult,
   promoteToListedIfComplete,
   scheduleListingRetry,
+  getNextRetryAt,
+  scheduleBseSecurityRetry,
+  scheduleListingPriceRetry,
+  isListingPriceRetryWindowOpen,
 };
