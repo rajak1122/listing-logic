@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "../context/AuthContext";
-
+import { createPortal } from "react-dom";
 import {
   FiAlertCircle,
   FiActivity,
@@ -264,9 +264,17 @@ const OperationalIssues = () => {
       setIsin(response.data?.ipoId?.isin || "");
 
       const subscriptionDemand = response.data?.ipoId?.subscriptionDemand || {};
-      setQib(subscriptionDemand.qib == null ? "" : String(subscriptionDemand.qib));
-      setNii(subscriptionDemand.nii == null ? "" : String(subscriptionDemand.nii));
-      setRii(subscriptionDemand.retail == null ? "" : String(subscriptionDemand.retail));
+      setQib(
+        subscriptionDemand.qib == null ? "" : String(subscriptionDemand.qib),
+      );
+      setNii(
+        subscriptionDemand.nii == null ? "" : String(subscriptionDemand.nii),
+      );
+      setRii(
+        subscriptionDemand.retail == null
+          ? ""
+          : String(subscriptionDemand.retail),
+      );
       setOverallSubscriptionRate(
         subscriptionDemand.overallSubscriptionRate == null
           ? ""
@@ -321,7 +329,9 @@ const OperationalIssues = () => {
       for (const [label, rawValue] of subscriptionValues) {
         const value = rawValue.trim();
         if (!value || !Number.isFinite(Number(value)) || Number(value) < 0) {
-          setError(label + " subscription must be a valid non-negative number.");
+          setError(
+            label + " subscription must be a valid non-negative number.",
+          );
           return;
         }
       }
@@ -980,387 +990,447 @@ const OperationalIssues = () => {
 
       {/* Issue Detail Panel */}
 
-      {(selectedIssue || detailLoading) && (
-        <div className="fixed inset-0 z-[9999] flex items-start justify-center overflow-y-auto overscroll-contain bg-slate-950/35 backdrop-blur-2xl p-3 sm:p-4">
-          <div className="glass-card w-full max-w-2xl mx-auto my-0 max-h-[calc(100dvh-1.5rem)] overflow-y-auto overscroll-contain p-5 sm:p-7">
-            <div className="flex items-start justify-between gap-4 mb-6">
-              <div>
-                <p className="text-[10px] uppercase tracking-widest text-emerald-400 font-semibold">
-                  Issue Inspection
-                </p>
+      {(selectedIssue || detailLoading) &&
+        createPortal(
+          <div className="fixed inset-0 z-[9999] flex items-center justify-center overflow-hidden bg-slate-950/45 backdrop-blur-xl p-3 sm:p-4">
+            <div
+              className="glass-card admin-issue-modal-scroll w-full max-w-2xl mx-auto p-5 sm:p-7"
+              style={{
+                height: "calc(100dvh - 2rem)",
+                maxHeight: "calc(100dvh - 2rem)",
+                minHeight: 0,
+                overflowY: "scroll",
+                overflowX: "hidden",
+                overscrollBehavior: "contain",
+                WebkitOverflowScrolling: "touch",
+                scrollbarWidth: "thin",
+                scrollbarColor: "rgba(148, 163, 184, 0.28) transparent",
+              }}
+            >
+              <div className="flex items-start justify-between gap-4 mb-6">
+                <div>
+                  <p className="text-[10px] uppercase tracking-widest text-emerald-400 font-semibold">
+                    Issue Inspection
+                  </p>
 
-                <h2 className="text-xl font-semibold text-white mt-2">
-                  Issue Details
-                </h2>
-              </div>
-
-              <button
-                onClick={() => setSelectedIssue(null)}
-                className="p-2 rounded-lg bg-white/5 border border-white/10 text-slate-400 hover:text-white"
-                aria-label="Close issue details"
-              >
-                <FiX />
-              </button>
-            </div>
-
-            {detailLoading ? (
-              <div className="py-16 flex justify-center">
-                <FiLoader className="text-2xl text-emerald-400 animate-spin" />
-              </div>
-            ) : (
-              selectedIssue && (
-                <div className="space-y-5">
-                  <div className="rounded-xl bg-white/[0.03] border border-white/10 p-4">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      <div>
-                        <h3 className="text-base font-semibold text-white">
-                          {selectedIssue.ipoId?.companyName || "Unknown IPO"}
-                        </h3>
-
-                        <p className="text-xs text-slate-500 mt-1">
-                          {selectedIssue.ipoId?.symbol || "No symbol available"}
-                        </p>
-                      </div>
-
-                      <StatusBadge status={selectedIssue.status} />
-                    </div>
-
-                    <p className="text-xs text-slate-400 mt-4">
-                      {formatIssueType(selectedIssue.issueType)}
-                    </p>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {[
-                      ["Attempt Count", selectedIssue.attemptCount ?? 0],
-                      ["Last Attempt", formatDate(selectedIssue.lastAttemptAt)],
-                      ["Next Retry", formatDate(selectedIssue.nextRetryAt)],
-                      [
-                        "Retry Deadline",
-                        formatDate(selectedIssue.retryWindowEndsAt),
-                      ],
-                      ["Escalated At", formatDate(selectedIssue.escalatedAt)],
-                      ["Resolved At", formatDate(selectedIssue.resolvedAt)],
-                    ].map(([label, value]) => (
-                      <div
-                        key={label}
-                        className="rounded-xl bg-white/[0.025] border border-white/[0.07] p-4"
-                      >
-                        <p className="text-[10px] uppercase tracking-wider text-slate-500">
-                          {label}
-                        </p>
-
-                        <p className="text-xs text-slate-200 mt-2">{value}</p>
-                      </div>
-                    ))}
-                  </div>
-
-                  {selectedIssue.lastError && (
-                    <div className="rounded-xl bg-red-400/[0.05] border border-red-400/15 p-4">
-                      <p className="text-[10px] uppercase tracking-wider font-semibold text-red-400 mb-2">
-                        Latest Error
-                      </p>
-
-                      <p className="text-xs leading-relaxed text-slate-300 break-words">
-                        {selectedIssue.lastError}
-                      </p>
-                    </div>
-                  )}
-
-                  {selectedIssue.status === "RESOLVED" && (
-                    <div className="rounded-xl bg-emerald-400/[0.05] border border-emerald-400/15 p-4">
-                      <p className="text-[10px] uppercase tracking-wider font-semibold text-emerald-400 mb-2">
-                        Resolution Information
-                      </p>
-
-                      <p className="text-xs text-slate-300">
-                        Resolved by: {selectedIssue.resolvedBy || "—"}
-                      </p>
-
-                      <p className="text-xs text-slate-300 mt-2">
-                        Note: {selectedIssue.resolutionNote || "—"}
-                      </p>
-                    </div>
-                  )}
-
-                  {selectedIssue.status === "NEEDS_ADMIN" &&
-                    selectedIssue.issueType === "FINAL_SUBSCRIPTION" && (
-                      <form
-                        onSubmit={handleResolve}
-                        className="rounded-xl bg-white/[0.025] border border-white/10 p-4 sm:p-5"
-                      >
-                        <div className="flex items-center gap-2 mb-3">
-                          <FiShield className="text-emerald-400" />
-                          <h3 className="text-sm font-semibold text-white">
-                            Final Subscription Manual Entry
-                          </h3>
-                        </div>
-
-                        <p className="text-xs text-slate-400 mb-4">
-                          Enter the verified final subscription figures. These values
-                          will replace the current IPO subscription snapshot.
-                        </p>
-
-                        {[
-                          { label: "QIB Subscription (x)", value: qib, setter: setQib },
-                          { label: "NII Subscription (x)", value: nii, setter: setNii },
-                          { label: "RII Subscription (x)", value: rii, setter: setRii },
-                          {
-                            label: "Overall Subscription (x)",
-                            value: overallSubscriptionRate,
-                            setter: setOverallSubscriptionRate,
-                          },
-                        ].map((field) => (
-                          <div className="mb-4" key={field.label}>
-                            <label className="block text-xs font-medium text-slate-300 mb-2">
-                              {field.label}
-                            </label>
-                            <input
-                              type="number"
-                              min="0"
-                              step="any"
-                              inputMode="decimal"
-                              value={field.value}
-                              onChange={(event) => field.setter(event.target.value)}
-                              placeholder="Enter verified subscription value"
-                              className="w-full rounded-xl bg-black/20 border border-white/10 px-4 py-3 text-sm text-white placeholder-slate-500 outline-none focus:border-emerald-400/50 transition"
-                            />
-                          </div>
-                        ))}
-
-                        <div className="mb-4 rounded-lg bg-black/20 border border-white/[0.07] p-3">
-                          <p className="text-[10px] uppercase tracking-wider text-slate-500 mb-2">
-                            Existing snapshot
-                          </p>
-                          <div className="grid grid-cols-2 gap-2 text-xs text-slate-300">
-                            <p>QIB: {selectedIssue.ipoId?.subscriptionDemand?.qib ?? "—"}x</p>
-                            <p>NII: {selectedIssue.ipoId?.subscriptionDemand?.nii ?? "—"}x</p>
-                            <p>RII: {selectedIssue.ipoId?.subscriptionDemand?.retail ?? "—"}x</p>
-                            <p>Overall: {selectedIssue.ipoId?.subscriptionDemand?.overallSubscriptionRate ?? "—"}x</p>
-                          </div>
-                        </div>
-
-                        <div className="mb-4">
-                          <label className="block text-xs font-medium text-slate-300 mb-2">
-                            Resolution Note
-                          </label>
-                          <textarea
-                            value={resolutionNote}
-                            onChange={(event) => setResolutionNote(event.target.value)}
-                            maxLength={2000}
-                            rows={3}
-                            placeholder="Mention the source used to verify the final subscription figures..."
-                            className="w-full resize-y rounded-xl bg-black/20 border border-white/10 p-3 text-sm text-white placeholder-slate-500 outline-none focus:border-emerald-400/50"
-                          />
-                          <p className="text-[10px] text-slate-500 mt-1">
-                            {resolutionNote.length}/2000 characters
-                          </p>
-                        </div>
-
-                        <div className="flex justify-end">
-                          <button
-                            type="submit"
-                            disabled={
-                              resolving ||
-                              !resolutionNote.trim() ||
-                              [qib, nii, rii, overallSubscriptionRate].some(
-                                (value) =>
-                                  !value.trim() ||
-                                  !Number.isFinite(Number(value)) ||
-                                  Number(value) < 0,
-                              )
-                            }
-                            className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-emerald-400/10 border border-emerald-400/30 text-emerald-300 text-xs font-semibold hover:bg-emerald-400/20 transition disabled:opacity-40 disabled:cursor-not-allowed"
-                          >
-                            {resolving ? (
-                              <FiLoader className="animate-spin" />
-                            ) : (
-                              <FiCheckCircle />
-                            )}
-                            {resolving ? "Saving..." : "Save Final Subscription"}
-                          </button>
-                        </div>
-                      </form>
-                    )}
-
-                  {selectedIssue.status === "NEEDS_ADMIN" &&
-                    selectedIssue.issueType === "BSE_SECURITY_CODE" && (
-                      <form
-                        onSubmit={handleResolve}
-                        className="rounded-xl bg-white/[0.025] border border-white/10 p-4 sm:p-5"
-                      >
-                        <div className="flex items-center gap-2 mb-3">
-                          <FiShield className="text-emerald-400" />
-
-                          <h3 className="text-sm font-semibold text-white">
-                            BSE Security Code Correction
-                          </h3>
-                        </div>
-
-                        <p className="text-xs text-slate-400 mb-4">
-                          Enter the verified BSE Scrip Code for this IPO. The
-                          IPO record will be updated before the issue is
-                          resolved.
-                        </p>
-
-                        {/* Current Code */}
-                        <div className="mb-4">
-                          <label className="block text-[10px] uppercase tracking-wider text-slate-500 mb-2">
-                            Current BSE Scrip Code
-                          </label>
-
-                          <p className="text-sm text-slate-300 font-mono">
-                            {selectedIssue.ipoId?.bseScripCode ||
-                              "Not assigned"}
-                          </p>
-                        </div>
-
-                        {/* New BSE Code */}
-                        <div className="mb-4">
-                          <label className="block text-xs font-medium text-slate-300 mb-2">
-                            Verified BSE Scrip Code
-                          </label>
-
-                          <input
-                            type="text"
-                            inputMode="numeric"
-                            autoComplete="off"
-                            maxLength={6}
-                            value={bseScripCode}
-                            onChange={(event) => {
-                              setBseScripCode(
-                                event.target.value
-                                  .replace(/\D/g, "")
-                                  .slice(0, 6),
-                              );
-                            }}
-                            placeholder="Enter 6-digit BSE code"
-                            className="w-full rounded-xl bg-black/20 border border-white/10 px-4 py-3 text-sm font-mono tracking-widest text-white placeholder-slate-500 outline-none focus:border-emerald-400/50 transition"
-                          />
-
-                          <div className="flex justify-between mt-2">
-                            <p className="text-[10px] text-slate-500">
-                              Exactly 6 digits required
-                            </p>
-
-                            <p className="text-[10px] text-slate-500 tabular-nums">
-                              {bseScripCode.length}/6
-                            </p>
-                          </div>
-                        </div>
-
-                        {/* Current ISIN */}
-                        <div className="mb-4">
-                          <label className="block text-[10px] uppercase tracking-wider text-slate-500 mb-2">
-                            Current ISIN
-                          </label>
-
-                          <p className="text-sm text-slate-300 font-mono">
-                            {selectedIssue.ipoId?.isin || "Not assigned"}
-                          </p>
-                        </div>
-
-                        {/* Verified ISIN */}
-                        <div className="mb-4">
-                          <label className="block text-xs font-medium text-slate-300 mb-2">
-                            Verified ISIN
-                          </label>
-
-                          <input
-                            type="text"
-                            autoComplete="off"
-                            maxLength={12}
-                            value={isin}
-                            onChange={(event) =>
-                              setIsin(
-                                event.target.value
-                                  .toUpperCase()
-                                  .replace(/[^A-Z0-9]/g, "")
-                                  .slice(0, 12),
-                              )
-                            }
-                            placeholder="e.g. INE0Q8001010"
-                            className="w-full rounded-xl bg-black/20 border border-white/10 px-4 py-3 text-sm font-mono tracking-widest text-white placeholder-slate-500 outline-none focus:border-emerald-400/50 transition"
-                          />
-
-                          <div className="flex justify-between mt-2">
-                            <p className="text-[10px] text-slate-500">
-                              Must start with IN and contain 12 characters
-                            </p>
-
-                            <p className="text-[10px] text-slate-500 tabular-nums">
-                              {isin.length}/12
-                            </p>
-                          </div>
-                        </div>
-
-                        {/* Resolution Note */}
-                        <div className="mb-4">
-                          <label className="block text-xs font-medium text-slate-300 mb-2">
-                            Resolution Note
-                          </label>
-
-                          <textarea
-                            value={resolutionNote}
-                            onChange={(event) =>
-                              setResolutionNote(event.target.value)
-                            }
-                            maxLength={2000}
-                            rows={3}
-                            placeholder="Mention how the BSE code was verified..."
-                            className="w-full resize-y rounded-xl bg-black/20 border border-white/10 p-3 text-sm text-white placeholder-slate-500 outline-none focus:border-emerald-400/50"
-                          />
-
-                          <p className="text-[10px] text-slate-500 mt-1">
-                            {resolutionNote.length}/2000 characters
-                          </p>
-                        </div>
-
-                        {/* Submit */}
-                        <div className="flex justify-end">
-                          <button
-                            type="submit"
-                            disabled={
-                              resolving ||
-                              !/^\d{6}$/.test(bseScripCode.trim()) ||
-                              !/^IN[A-Z0-9]{10}$/.test(
-                                isin.trim().toUpperCase(),
-                              ) ||
-                              !resolutionNote.trim()
-                            }
-                            className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-emerald-400/10 border border-emerald-400/30 text-emerald-300 text-xs font-semibold hover:bg-emerald-400/20 transition disabled:opacity-40 disabled:cursor-not-allowed"
-                          >
-                            {resolving ? (
-                              <FiLoader className="animate-spin" />
-                            ) : (
-                              <FiCheckCircle />
-                            )}
-
-                            {resolving ? "Updating..." : "Save Code & Resolve"}
-                          </button>
-                        </div>
-                      </form>
-                    )}
-
-                  {selectedIssue.status === "RETRYING" && (
-                    <div className="rounded-xl bg-amber-400/[0.05] border border-amber-400/15 p-4 flex items-start gap-3">
-                      <FiClock className="text-amber-300 mt-0.5 shrink-0" />
-
-                      <p className="text-xs leading-relaxed text-slate-300">
-                        Automatic retry is still active. Manual resolution
-                        becomes available when this issue is escalated to NEEDS
-                        ADMIN.
-                      </p>
-                    </div>
-                  )}
-
-                  {error && <p className="text-xs text-red-400">{error}</p>}
+                  <h2 className="text-xl font-semibold text-white mt-2">
+                    Issue Details
+                  </h2>
                 </div>
-              )
-            )}
-          </div>
-        </div>
-      )}
+
+                <button
+                  onClick={() => setSelectedIssue(null)}
+                  className="p-2 rounded-lg bg-white/5 border border-white/10 text-slate-400 hover:text-white"
+                  aria-label="Close issue details"
+                >
+                  <FiX />
+                </button>
+              </div>
+
+              {detailLoading ? (
+                <div className="py-16 flex justify-center">
+                  <FiLoader className="text-2xl text-emerald-400 animate-spin" />
+                </div>
+              ) : (
+                selectedIssue && (
+                  <div className="space-y-5">
+                    <div className="rounded-xl bg-white/[0.03] border border-white/10 p-4">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div>
+                          <h3 className="text-base font-semibold text-white">
+                            {selectedIssue.ipoId?.companyName || "Unknown IPO"}
+                          </h3>
+
+                          <p className="text-xs text-slate-500 mt-1">
+                            {selectedIssue.ipoId?.symbol ||
+                              "No symbol available"}
+                          </p>
+                        </div>
+
+                        <StatusBadge status={selectedIssue.status} />
+                      </div>
+
+                      <p className="text-xs text-slate-400 mt-4">
+                        {formatIssueType(selectedIssue.issueType)}
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {[
+                        ["Attempt Count", selectedIssue.attemptCount ?? 0],
+                        [
+                          "Last Attempt",
+                          formatDate(selectedIssue.lastAttemptAt),
+                        ],
+                        ["Next Retry", formatDate(selectedIssue.nextRetryAt)],
+                        [
+                          "Retry Deadline",
+                          formatDate(selectedIssue.retryWindowEndsAt),
+                        ],
+                        ["Escalated At", formatDate(selectedIssue.escalatedAt)],
+                        ["Resolved At", formatDate(selectedIssue.resolvedAt)],
+                      ].map(([label, value]) => (
+                        <div
+                          key={label}
+                          className="rounded-xl bg-white/[0.025] border border-white/[0.07] p-4"
+                        >
+                          <p className="text-[10px] uppercase tracking-wider text-slate-500">
+                            {label}
+                          </p>
+
+                          <p className="text-xs text-slate-200 mt-2">{value}</p>
+                        </div>
+                      ))}
+                    </div>
+
+                    {selectedIssue.lastError && (
+                      <div className="rounded-xl bg-red-400/[0.05] border border-red-400/15 p-4">
+                        <p className="text-[10px] uppercase tracking-wider font-semibold text-red-400 mb-2">
+                          Latest Error
+                        </p>
+
+                        <p className="text-xs leading-relaxed text-slate-300 break-words">
+                          {selectedIssue.lastError}
+                        </p>
+                      </div>
+                    )}
+
+                    {selectedIssue.status === "RESOLVED" && (
+                      <div className="rounded-xl bg-emerald-400/[0.05] border border-emerald-400/15 p-4">
+                        <p className="text-[10px] uppercase tracking-wider font-semibold text-emerald-400 mb-2">
+                          Resolution Information
+                        </p>
+
+                        <p className="text-xs text-slate-300">
+                          Resolved by: {selectedIssue.resolvedBy || "—"}
+                        </p>
+
+                        <p className="text-xs text-slate-300 mt-2">
+                          Note: {selectedIssue.resolutionNote || "—"}
+                        </p>
+                      </div>
+                    )}
+
+                    {selectedIssue.status === "NEEDS_ADMIN" &&
+                      selectedIssue.issueType === "FINAL_SUBSCRIPTION" && (
+                        <form
+                          onSubmit={handleResolve}
+                          className="rounded-xl bg-white/[0.025] border border-white/10 p-4 sm:p-5"
+                        >
+                          <div className="flex items-center gap-2 mb-3">
+                            <FiShield className="text-emerald-400" />
+                            <h3 className="text-sm font-semibold text-white">
+                              Final Subscription Manual Entry
+                            </h3>
+                          </div>
+
+                          <p className="text-xs text-slate-400 mb-4">
+                            Enter the verified final subscription figures. These
+                            values will replace the current IPO subscription
+                            snapshot.
+                          </p>
+
+                          {[
+                            {
+                              label: "QIB Subscription (x)",
+                              value: qib,
+                              setter: setQib,
+                            },
+                            {
+                              label: "NII Subscription (x)",
+                              value: nii,
+                              setter: setNii,
+                            },
+                            {
+                              label: "RII Subscription (x)",
+                              value: rii,
+                              setter: setRii,
+                            },
+                            {
+                              label: "Overall Subscription (x)",
+                              value: overallSubscriptionRate,
+                              setter: setOverallSubscriptionRate,
+                            },
+                          ].map((field) => (
+                            <div className="mb-4" key={field.label}>
+                              <label className="block text-xs font-medium text-slate-300 mb-2">
+                                {field.label}
+                              </label>
+                              <input
+                                type="number"
+                                min="0"
+                                step="any"
+                                inputMode="decimal"
+                                value={field.value}
+                                onChange={(event) =>
+                                  field.setter(event.target.value)
+                                }
+                                placeholder="Enter verified subscription value"
+                                className="w-full rounded-xl bg-black/20 border border-white/10 px-4 py-3 text-sm text-white placeholder-slate-500 outline-none focus:border-emerald-400/50 transition"
+                              />
+                            </div>
+                          ))}
+
+                          <div className="mb-4 rounded-lg bg-black/20 border border-white/[0.07] p-3">
+                            <p className="text-[10px] uppercase tracking-wider text-slate-500 mb-2">
+                              Existing snapshot
+                            </p>
+                            <div className="grid grid-cols-2 gap-2 text-xs text-slate-300">
+                              <p>
+                                QIB:{" "}
+                                {selectedIssue.ipoId?.subscriptionDemand?.qib ??
+                                  "—"}
+                                x
+                              </p>
+                              <p>
+                                NII:{" "}
+                                {selectedIssue.ipoId?.subscriptionDemand?.nii ??
+                                  "—"}
+                                x
+                              </p>
+                              <p>
+                                RII:{" "}
+                                {selectedIssue.ipoId?.subscriptionDemand
+                                  ?.retail ?? "—"}
+                                x
+                              </p>
+                              <p>
+                                Overall:{" "}
+                                {selectedIssue.ipoId?.subscriptionDemand
+                                  ?.overallSubscriptionRate ?? "—"}
+                                x
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="mb-4">
+                            <label className="block text-xs font-medium text-slate-300 mb-2">
+                              Resolution Note
+                            </label>
+                            <textarea
+                              value={resolutionNote}
+                              onChange={(event) =>
+                                setResolutionNote(event.target.value)
+                              }
+                              maxLength={2000}
+                              rows={3}
+                              placeholder="Mention the source used to verify the final subscription figures..."
+                              className="w-full resize-y rounded-xl bg-black/20 border border-white/10 p-3 text-sm text-white placeholder-slate-500 outline-none focus:border-emerald-400/50"
+                            />
+                            <p className="text-[10px] text-slate-500 mt-1">
+                              {resolutionNote.length}/2000 characters
+                            </p>
+                          </div>
+
+                          <div className="flex justify-end">
+                            <button
+                              type="submit"
+                              disabled={
+                                resolving ||
+                                !resolutionNote.trim() ||
+                                [qib, nii, rii, overallSubscriptionRate].some(
+                                  (value) =>
+                                    !value.trim() ||
+                                    !Number.isFinite(Number(value)) ||
+                                    Number(value) < 0,
+                                )
+                              }
+                              className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-emerald-400/10 border border-emerald-400/30 text-emerald-300 text-xs font-semibold hover:bg-emerald-400/20 transition disabled:opacity-40 disabled:cursor-not-allowed"
+                            >
+                              {resolving ? (
+                                <FiLoader className="animate-spin" />
+                              ) : (
+                                <FiCheckCircle />
+                              )}
+                              {resolving
+                                ? "Saving..."
+                                : "Save Final Subscription"}
+                            </button>
+                          </div>
+                        </form>
+                      )}
+
+                    {selectedIssue.status === "NEEDS_ADMIN" &&
+                      selectedIssue.issueType === "BSE_SECURITY_CODE" && (
+                        <form
+                          onSubmit={handleResolve}
+                          className="rounded-xl bg-white/[0.025] border border-white/10 p-4 sm:p-5"
+                        >
+                          <div className="flex items-center gap-2 mb-3">
+                            <FiShield className="text-emerald-400" />
+
+                            <h3 className="text-sm font-semibold text-white">
+                              BSE Security Code Correction
+                            </h3>
+                          </div>
+
+                          <p className="text-xs text-slate-400 mb-4">
+                            Enter the verified BSE Scrip Code for this IPO. The
+                            IPO record will be updated before the issue is
+                            resolved.
+                          </p>
+
+                          {/* Current Code */}
+                          <div className="mb-4">
+                            <label className="block text-[10px] uppercase tracking-wider text-slate-500 mb-2">
+                              Current BSE Scrip Code
+                            </label>
+
+                            <p className="text-sm text-slate-300 font-mono">
+                              {selectedIssue.ipoId?.bseScripCode ||
+                                "Not assigned"}
+                            </p>
+                          </div>
+
+                          {/* New BSE Code */}
+                          <div className="mb-4">
+                            <label className="block text-xs font-medium text-slate-300 mb-2">
+                              Verified BSE Scrip Code
+                            </label>
+
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              autoComplete="off"
+                              maxLength={6}
+                              value={bseScripCode}
+                              onChange={(event) => {
+                                setBseScripCode(
+                                  event.target.value
+                                    .replace(/\D/g, "")
+                                    .slice(0, 6),
+                                );
+                              }}
+                              placeholder="Enter 6-digit BSE code"
+                              className="w-full rounded-xl bg-black/20 border border-white/10 px-4 py-3 text-sm font-mono tracking-widest text-white placeholder-slate-500 outline-none focus:border-emerald-400/50 transition"
+                            />
+
+                            <div className="flex justify-between mt-2">
+                              <p className="text-[10px] text-slate-500">
+                                Exactly 6 digits required
+                              </p>
+
+                              <p className="text-[10px] text-slate-500 tabular-nums">
+                                {bseScripCode.length}/6
+                              </p>
+                            </div>
+                          </div>
+
+                          {/* Current ISIN */}
+                          <div className="mb-4">
+                            <label className="block text-[10px] uppercase tracking-wider text-slate-500 mb-2">
+                              Current ISIN
+                            </label>
+
+                            <p className="text-sm text-slate-300 font-mono">
+                              {selectedIssue.ipoId?.isin || "Not assigned"}
+                            </p>
+                          </div>
+
+                          {/* Verified ISIN */}
+                          <div className="mb-4">
+                            <label className="block text-xs font-medium text-slate-300 mb-2">
+                              Verified ISIN
+                            </label>
+
+                            <input
+                              type="text"
+                              autoComplete="off"
+                              maxLength={12}
+                              value={isin}
+                              onChange={(event) =>
+                                setIsin(
+                                  event.target.value
+                                    .toUpperCase()
+                                    .replace(/[^A-Z0-9]/g, "")
+                                    .slice(0, 12),
+                                )
+                              }
+                              placeholder="e.g. INE0Q8001010"
+                              className="w-full rounded-xl bg-black/20 border border-white/10 px-4 py-3 text-sm font-mono tracking-widest text-white placeholder-slate-500 outline-none focus:border-emerald-400/50 transition"
+                            />
+
+                            <div className="flex justify-between mt-2">
+                              <p className="text-[10px] text-slate-500">
+                                Must start with IN and contain 12 characters
+                              </p>
+
+                              <p className="text-[10px] text-slate-500 tabular-nums">
+                                {isin.length}/12
+                              </p>
+                            </div>
+                          </div>
+
+                          {/* Resolution Note */}
+                          <div className="mb-4">
+                            <label className="block text-xs font-medium text-slate-300 mb-2">
+                              Resolution Note
+                            </label>
+
+                            <textarea
+                              value={resolutionNote}
+                              onChange={(event) =>
+                                setResolutionNote(event.target.value)
+                              }
+                              maxLength={2000}
+                              rows={3}
+                              placeholder="Mention how the BSE code was verified..."
+                              className="w-full resize-y rounded-xl bg-black/20 border border-white/10 p-3 text-sm text-white placeholder-slate-500 outline-none focus:border-emerald-400/50"
+                            />
+
+                            <p className="text-[10px] text-slate-500 mt-1">
+                              {resolutionNote.length}/2000 characters
+                            </p>
+                          </div>
+
+                          {/* Submit */}
+                          <div className="flex justify-end">
+                            <button
+                              type="submit"
+                              disabled={
+                                resolving ||
+                                !/^\d{6}$/.test(bseScripCode.trim()) ||
+                                !/^IN[A-Z0-9]{10}$/.test(
+                                  isin.trim().toUpperCase(),
+                                ) ||
+                                !resolutionNote.trim()
+                              }
+                              className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-emerald-400/10 border border-emerald-400/30 text-emerald-300 text-xs font-semibold hover:bg-emerald-400/20 transition disabled:opacity-40 disabled:cursor-not-allowed"
+                            >
+                              {resolving ? (
+                                <FiLoader className="animate-spin" />
+                              ) : (
+                                <FiCheckCircle />
+                              )}
+
+                              {resolving
+                                ? "Updating..."
+                                : "Save Code & Resolve"}
+                            </button>
+                          </div>
+                        </form>
+                      )}
+
+                    {selectedIssue.status === "RETRYING" && (
+                      <div className="rounded-xl bg-amber-400/[0.05] border border-amber-400/15 p-4 flex items-start gap-3">
+                        <FiClock className="text-amber-300 mt-0.5 shrink-0" />
+
+                        <p className="text-xs leading-relaxed text-slate-300">
+                          Automatic retry is still active. Manual resolution
+                          becomes available when this issue is escalated to
+                          NEEDS ADMIN.
+                        </p>
+                      </div>
+                    )}
+
+                    {error && <p className="text-xs text-red-400">{error}</p>}
+                  </div>
+                )
+              )}
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 };

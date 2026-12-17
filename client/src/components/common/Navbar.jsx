@@ -181,11 +181,11 @@ export const Navbar = ({ onSyncSuccess }) => {
 
                   {isSuperAdmin && (
                     <Link
-                      to="/admin/manage"
+                      to="/admin/dashboard"
                       className="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-violet-400/[0.08] border border-violet-400/20 hover:bg-violet-400/[0.15] text-violet-300 text-xs font-semibold transition"
                     >
                       <FiUsers />
-                      <span className="hidden sm:inline">Manage Admins</span>
+                      <span className="hidden sm:inline">Admin Portal</span>
                     </Link>
                   )}
 
