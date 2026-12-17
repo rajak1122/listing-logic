@@ -21,12 +21,14 @@ const {
 const {
   createFullSyncRunner,
   runFullIpoSync,
+  runListingRetries,
   runFinalizationRetries,
 } = require("./syncCoordinator");
 module.exports = {
   syncActiveIposData,
   syncClosedIposData,
   runFullIpoSync,
+  runListingRetries,
   backfillClosedIpoListingDates,
   backfillClosedIpoScripCodes,
   parseSourceDate,

@@ -11,7 +11,6 @@ import {
   FiArrowLeft,
   FiLogOut,
   FiCheckCircle,
-  FiXCircle,
   FiClock,
   FiActivity,
   FiKey,
@@ -126,7 +125,7 @@ const SectionHeading = ({ title, description, action }) => (
 // MAIN PAGE
 // ==========================================
 
-const AdminManagement = () => {
+const AdminManagement = ({ embedded = false }) => {
   const { user, loading: authLoading, logout } = useAuth();
   const navigate = useNavigate();
 
@@ -473,55 +472,77 @@ const AdminManagement = () => {
   // ==========================================
 
   return (
-    <div className="min-h-screen bg-darkbg text-slate-100 relative overflow-hidden">
+    <div
+      className={
+        embedded
+          ? "text-slate-100"
+          : "min-h-screen bg-darkbg text-slate-100 relative overflow-hidden"
+      }
+    >
       {/* Ambient Background */}
-      <div className="absolute top-[-180px] left-[-150px] w-[500px] h-[500px] rounded-full bg-emerald-500/10 blur-[140px] pointer-events-none" />
-      <div className="absolute bottom-[-180px] right-[-150px] w-[500px] h-[500px] rounded-full bg-cyan-500/10 blur-[140px] pointer-events-none" />
+      {!embedded && (
+        <>
+          <div className="absolute top-[-180px] left-[-150px] w-[500px] h-[500px] rounded-full bg-emerald-500/10 blur-[140px] pointer-events-none" />
+          <div className="absolute bottom-[-180px] right-[-150px] w-[500px] h-[500px] rounded-full bg-cyan-500/10 blur-[140px] pointer-events-none" />
+        </>
+      )}
 
       {/* Header */}
-      <header className="sticky top-0 z-40 border-b border-white/10 bg-[#0b0f19]/75 backdrop-blur-xl">
-        <div className="max-w-7xl mx-auto px-5 sm:px-6 py-4 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-emerald-500/20 to-cyan-500/20 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shadow-glowGreen">
-              <FiShield className="text-xl" />
+      {!embedded && (
+        <header>
+          {
+            <div className="max-w-7xl mx-auto px-5 sm:px-6 py-4 flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-emerald-500/20 to-cyan-500/20 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shadow-glowGreen">
+                  <FiShield className="text-xl" />
+                </div>
+
+                <div>
+                  <h1 className="text-lg font-bold tracking-wide text-white">
+                    Listing<span className="text-emerald-400">Logic</span>
+                  </h1>
+                  <p className="text-[10px] uppercase tracking-[0.16em] text-slate-500">
+                    Admin Management
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 sm:gap-3">
+                <div className="hidden sm:block text-right">
+                  <p className="text-xs text-slate-300">{user.email}</p>
+                  <p className="text-[10px] text-cyan-300">
+                    Super Administrator
+                  </p>
+                </div>
+
+                <Link
+                  to="/"
+                  className="flex items-center gap-2 px-3 py-2 rounded-lg bg-white/5 border border-white/10 text-xs text-slate-300 hover:bg-white/10 transition"
+                >
+                  <FiArrowLeft />
+                  <span className="hidden sm:inline">Dashboard</span>
+                </Link>
+
+                <button
+                  onClick={handleLogout}
+                  className="p-2.5 rounded-lg bg-red-400/[0.07] border border-red-400/20 text-red-400 hover:bg-red-400/[0.15] transition"
+                  title="Sign out"
+                >
+                  <FiLogOut />
+                </button>
+              </div>
             </div>
+          }
+        </header>
+      )}
 
-            <div>
-              <h1 className="text-lg font-bold tracking-wide text-white">
-                Listing<span className="text-emerald-400">Logic</span>
-              </h1>
-              <p className="text-[10px] uppercase tracking-[0.16em] text-slate-500">
-                Admin Management
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 sm:gap-3">
-            <div className="hidden sm:block text-right">
-              <p className="text-xs text-slate-300">{user.email}</p>
-              <p className="text-[10px] text-cyan-300">Super Administrator</p>
-            </div>
-
-            <Link
-              to="/"
-              className="flex items-center gap-2 px-3 py-2 rounded-lg bg-white/5 border border-white/10 text-xs text-slate-300 hover:bg-white/10 transition"
-            >
-              <FiArrowLeft />
-              <span className="hidden sm:inline">Dashboard</span>
-            </Link>
-
-            <button
-              onClick={handleLogout}
-              className="p-2.5 rounded-lg bg-red-400/[0.07] border border-red-400/20 text-red-400 hover:bg-red-400/[0.15] transition"
-              title="Sign out"
-            >
-              <FiLogOut />
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <main className="max-w-7xl mx-auto px-5 sm:px-6 py-8 relative z-10">
+      <main
+        className={
+          embedded
+            ? "relative z-10"
+            : "max-w-7xl mx-auto px-5 sm:px-6 py-8 relative z-10"
+        }
+      >
         {/* Page Introduction */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
           <div>
@@ -877,12 +898,15 @@ const AdminManagement = () => {
             </div>
           )}
         </section>
-
-        <footer className="text-center py-8">
-          <p className="text-[10px] text-slate-600">
-            ListingLogic © 2026 · Administrator Access Control
-          </p>
-        </footer>
+        {!embedded && (
+          <footer>
+            {
+              <p className="text-[10px] text-slate-600">
+                ListingLogic © 2026 · Administrator Access Control
+              </p>
+            }
+          </footer>
+        )}
       </main>
 
       {pendingAction && (

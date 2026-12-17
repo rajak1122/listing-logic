@@ -9,26 +9,46 @@ const { isValidListingPrice } = require("./dataMerge");
 const {
   calculateListingGain,
   getNextRetryAt,
-  scheduleBseSecurityRetry,
-  scheduleListingPriceRetry,
+  getIstDeadline,
   isListingPriceRetryWindowOpen,
 } = require("./listingLifecycle");
 
+const operationalIssueService = require("../operationalIssueService");
+
 const createListingRetryService = ({
   IpoModel = Ipo,
+  issueService = operationalIssueService,
   fetchSecurityCode = fetchBseSecurityCode,
   fetchListingPrice = fetchBseListingDayPrice,
   nowProvider = () => new Date(),
-  scheduleSecurityRetry = scheduleBseSecurityRetry,
-  schedulePriceRetry = scheduleListingPriceRetry,
   isPriceWindowOpen = isListingPriceRetryWindowOpen,
 } = {}) => {
-  const isRetryDue = (retryAt, now) => {
-    if (!retryAt) return true;
+  const canAttemptIssue = async ({ ipoId, issueType, now }) => {
+    const issue = await issueService.findIssue({
+      ipoId,
+      issueType,
+    });
 
-    const timestamp = new Date(retryAt).getTime();
+    // First attempt: no previous issue exists.
+    if (!issue) return true;
 
-    return !Number.isFinite(timestamp) || timestamp <= now.getTime();
+    // Admin-owned or already-resolved issues must not retry.
+    if (issue.status !== "RETRYING") return false;
+
+    const nextRetryAt = issue.nextRetryAt
+      ? new Date(issue.nextRetryAt).getTime()
+      : NaN;
+
+    const retryWindowEndsAt = issue.retryWindowEndsAt
+      ? new Date(issue.retryWindowEndsAt).getTime()
+      : NaN;
+
+    return (
+      Number.isFinite(nextRetryAt) &&
+      Number.isFinite(retryWindowEndsAt) &&
+      nextRetryAt <= now.getTime() &&
+      retryWindowEndsAt >= now.getTime()
+    );
   };
 
   const processDueListingRetries = async () => {
@@ -68,80 +88,103 @@ const createListingRetryService = ({
       // 1. Discover missing BSE security code
       // --------------------------------
 
+      const securityRetryDeadline = getIstDeadline(
+        ipo.tentativeListingDate,
+        11,
+      );
+
       if (
         !/^\d{6}$/.test(bseScripCode) &&
-        isRetryDue(ipo.nextBseSecurityRetryAt, now)
+        securityRetryDeadline &&
+        now <= securityRetryDeadline
       ) {
-        result.securityCodeAttempts++;
+        const canRetrySecurity = await canAttemptIssue({
+          ipoId: ipo._id,
+          issueType: "BSE_SECURITY_CODE",
+          now,
+        });
 
-        try {
-          const discoveredCode = await fetchSecurityCode(ipo.companyName, {
-            symbol: ipo.symbol,
-            isin: ipo.isin,
-          });
+        if (canRetrySecurity) {
+          result.securityCodeAttempts++;
 
-          const validCode = String(discoveredCode || "").trim();
+          try {
+            const discoveredCode = await fetchSecurityCode(ipo.companyName, {
+              symbol: ipo.symbol,
+              isin: ipo.isin,
+            });
 
-          if (/^\d{6}$/.test(validCode)) {
-            bseScripCode = validCode;
+            const validCode = String(discoveredCode || "").trim();
 
-            await IpoModel.findOneAndUpdate(
-              { _id: ipo._id, status: { $ne: "LISTED" } },
-              {
-                $set: {
-                  bseScripCode: validCode,
-                  nextBseSecurityRetryAt: null,
-                  // Clear legacy retry timestamps from the old shared field.
-                  nextListingRetryAt: null,
-                  updatedAt: new Date(),
+            if (/^\d{6}$/.test(validCode)) {
+              bseScripCode = validCode;
+
+              await IpoModel.findOneAndUpdate(
+                { _id: ipo._id, status: { $ne: "LISTED" } },
+                {
+                  $set: {
+                    bseScripCode: validCode,
+                    updatedAt: nowProvider(),
+                  },
                 },
-              },
-              { runValidators: true },
+                { runValidators: true },
+              );
+
+              await issueService.markResolved({
+                ipoId: ipo._id,
+                issueType: "BSE_SECURITY_CODE",
+                resolutionNote: "BSE security code discovered successfully.",
+              });
+
+              result.securityCodesFound++;
+
+              console.log(
+                `[BSE SECURITY SAVED] ${ipo.companyName} → ${validCode}`,
+              );
+            } else {
+              await issueService.recordFailure({
+                ipoId: ipo._id,
+                issueType: "BSE_SECURITY_CODE",
+                error: "BSE security code not available or ambiguous.",
+                nextRetryAt: getNextRetryAt(now),
+                retryWindowEndsAt: securityRetryDeadline,
+              });
+
+              result.securityRetriesScheduled++;
+              continue;
+            }
+          } catch (error) {
+            console.error(
+              `[BSE SECURITY ERROR] ${ipo.companyName}: ${error.message}`,
             );
 
-            result.securityCodesFound++;
-
-            console.log(
-              `[BSE SECURITY SAVED] ${ipo.companyName} → ${validCode}`,
-            );
-          } else {
-            await scheduleSecurityRetry(
-              ipo,
-              "BSE security code not available or ambiguous",
-            );
+            await issueService.recordFailure({
+              ipoId: ipo._id,
+              issueType: "BSE_SECURITY_CODE",
+              error,
+              nextRetryAt: getNextRetryAt(now),
+              retryWindowEndsAt: securityRetryDeadline,
+            });
 
             result.securityRetriesScheduled++;
             continue;
           }
-        } catch (error) {
-          console.error(
-            `[BSE SECURITY ERROR] ${ipo.companyName}: ${error.message}`,
-          );
-
-          await scheduleSecurityRetry(
-            ipo,
-            `Security lookup failed: ${error.message}`,
-          );
-
-          result.securityRetriesScheduled++;
-          continue;
+        } else {
+          // Wait for the next retry time or stop when Admin owns the issue.
+          if (!/^\d{6}$/.test(bseScripCode)) {
+            continue;
+          }
         }
       }
 
       // --------------------------------
-      // 2. Listing price is strictly gated until 10 AM IST
+      // 2. Listing price retry using operational issues
       // --------------------------------
 
-      if (!priceWindowOpen) {
-        result.skippedBefore10AM++;
+      const priceRetryDeadline = getIstDeadline(ipo.tentativeListingDate, 11);
 
-        // Remove any legacy retry time created by the old retry system.
-        // This makes the first permitted attempt eligible at 10 AM.
-        if (ipo.nextListingRetryAt) {
-          await Ipo.updateOne(
-            { _id: ipo._id, status: { $ne: "LISTED" } },
-            { $set: { nextListingRetryAt: null } },
-          );
+      if (!priceWindowOpen || !priceRetryDeadline || now > priceRetryDeadline) {
+        if (!priceWindowOpen) {
+          result.skippedBefore10AM++;
         }
 
         continue;
@@ -151,7 +194,13 @@ const createListingRetryService = ({
         continue;
       }
 
-      if (!isRetryDue(ipo.nextListingRetryAt, now)) {
+      const canRetryPrice = await canAttemptIssue({
+        ipoId: ipo._id,
+        issueType: "LISTING_PRICE",
+        now,
+      });
+
+      if (!canRetryPrice) {
         continue;
       }
 
@@ -186,7 +235,7 @@ const createListingRetryService = ({
           );
         }
 
-        await IpoModel.findOneAndUpdate(
+        const updatedIpo = await IpoModel.findOneAndUpdate(
           { _id: ipo._id, status: { $ne: "LISTED" } },
           {
             $set: {
@@ -194,14 +243,25 @@ const createListingRetryService = ({
               actualListingPrice,
               actualListingGain,
               status: "LISTED",
-              nextBseSecurityRetryAt: null,
-              nextListingRetryAt: null,
-              lastSynced: new Date(),
-              updatedAt: new Date(),
+              lastSynced: nowProvider(),
+              updatedAt: nowProvider(),
             },
           },
-          { runValidators: true },
+          {
+            returnDocument: "after",
+            runValidators: true,
+          },
         );
+
+        if (!updatedIpo) {
+          continue;
+        }
+
+        await issueService.markResolved({
+          ipoId: ipo._id,
+          issueType: "LISTING_PRICE",
+          resolutionNote: "BSE listing price captured successfully.",
+        });
 
         result.listed++;
 
@@ -213,10 +273,13 @@ const createListingRetryService = ({
           `[LISTING PRICE RETRY] ${ipo.companyName}: ${error.message}`,
         );
 
-        await schedulePriceRetry(
-          ipo,
-          `BSE listing price unavailable: ${error.message}`,
-        );
+        await issueService.recordFailure({
+          ipoId: ipo._id,
+          issueType: "LISTING_PRICE",
+          error,
+          nextRetryAt: getNextRetryAt(now),
+          retryWindowEndsAt: priceRetryDeadline,
+        });
 
         result.priceRetriesScheduled++;
       }

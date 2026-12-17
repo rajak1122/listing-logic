@@ -15,6 +15,12 @@ const {
   restoreAdminAccess,
   getAdminAuditLogs,
   getMyAdminProfile,
+  getOperationalIssues,
+  getOperationalIssueById,
+  resolveOperationalIssueByAdmin,
+  saveBseCodeAndStartCapture,
+  getListingRecoveries,
+  retryListingPriceCapture,
 } = require("../controllers/adminController");
 const {
   testBseSecuritySearch,
@@ -26,6 +32,39 @@ router.use(verifyFirebaseToken);
 
 // Both ADMIN and SUPER_ADMIN can access their own admin profile.
 router.get("/me", requireAdmin, getMyAdminProfile);
+
+// Operational issue queue.
+// Both ADMIN and SUPER_ADMIN can view and inspect issues.
+router.get("/operational-issues", requireAdmin, getOperationalIssues);
+
+router.get(
+  "/operational-issues/:issueId",
+  requireAdmin,
+  getOperationalIssueById,
+);
+
+// Admins can manually resolve operational issues.
+router.patch(
+  "/operational-issues/:issueId/resolve",
+  requireAdmin,
+  resolveOperationalIssueByAdmin,
+);
+
+router.patch(
+  "/operational-issues/:issueId/save-code-and-capture",
+  requireAdmin,
+  saveBseCodeAndStartCapture,
+);
+
+// Listing price recovery tracker and targeted manual retry.
+// Both ADMIN and SUPER_ADMIN can access these endpoints.
+router.get("/listing-recoveries", requireAdmin, getListingRecoveries);
+
+router.post(
+  "/listing-recoveries/:recoveryId/retry",
+  requireAdmin,
+  retryListingPriceCapture,
+);
 
 // All remaining management routes require SUPER_ADMIN.
 router.use(requireSuperAdmin);

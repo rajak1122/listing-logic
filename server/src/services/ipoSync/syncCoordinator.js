@@ -186,22 +186,22 @@ const runFullIpoSync = createFullSyncRunner({
   releaseLock: releaseSyncLock,
 });
 
-// Dedicated retry runner.
-// Uses the same distributed lock but does not run active or closed IPO sync.
+// Dedicated listing retry runner.
+// Processes BSE security-code and listing-price retries only.
+const runListingRetries = createFullSyncRunner({
+  syncFinalization: processDueListingRetries,
+  syncActive: async () => 0,
+  syncClosed: async () => 0,
+
+  acquireLock: acquireSyncLock,
+  renewLock: renewSyncLock,
+  releaseLock: releaseSyncLock,
+});
+
+// Dedicated finalization retry runner.
+// Processes final subscription retries only.
 const runFinalizationRetries = createFullSyncRunner({
-  syncFinalization: async () => {
-    const checkpointResult = await processScheduledCheckpoints();
-
-    const retryResult = await processDueFinalizationRetries();
-
-    const listingRetryResult = await processDueListingRetries();
-
-    return {
-      checkpointResult,
-      retryResult,
-      listingRetryResult,
-    };
-  },
+  syncFinalization: processDueFinalizationRetries,
   syncActive: async () => 0,
   syncClosed: async () => 0,
 
@@ -213,5 +213,6 @@ const runFinalizationRetries = createFullSyncRunner({
 module.exports = {
   createFullSyncRunner,
   runFullIpoSync,
+  runListingRetries,
   runFinalizationRetries,
 };

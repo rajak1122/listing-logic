@@ -6,6 +6,8 @@ const { parseSourceDate } = require("./dateUtils");
 
 const { getIpoClosingAt } = require("./activeSync");
 
+const operationalIssueService = require("../operationalIssueService");
+
 const CHECKPOINT_INTERVAL_MS = 30 * 60 * 1000;
 const MONITORING_LEAD_MS = 90 * 60 * 1000;
 const FINALIZATION_RETRY_MS = 10 * 60 * 1000;
@@ -61,8 +63,13 @@ const getLatestDueCheckpoint = (now, closingAt) => {
   };
 };
 
+const getFinalizationRetryDeadline = (closeDate) => {
+  return getIpoClosingAt(closeDate, "18:00");
+};
+
 const createFinalizationService = ({
   IpoModel = Ipo,
+  issueService = operationalIssueService,
   fetchFinalSubscription = fetchBseFinalSubscription,
   nowProvider = () => new Date(),
 } = {}) => {
@@ -124,31 +131,26 @@ const createFinalizationService = ({
 
       const attemptedAt = nowProvider();
 
+      const snapshotComplete = hasCompleteFinalSnapshot(subscription);
+
       const update = {
         finalizationLastAttemptAt: checkpoint.scheduledAt,
-        finalizationLastError: errorMessage,
       };
 
-      if (hasCompleteFinalSnapshot(subscription)) {
+      if (snapshotComplete) {
         update.subscriptionDemand = buildSubscriptionSnapshot(
           subscription,
           attemptedAt,
         );
-
-        update.finalizationLastError = null;
       }
 
       if (checkpoint.isFinalCheckpoint) {
-        if (hasCompleteFinalSnapshot(subscription)) {
+        if (snapshotComplete) {
           update.finalizationStatus = "COMPLETED";
           update.finalSubscriptionCapturedAt = attemptedAt;
-          update.nextFinalizationRetryAt = null;
           update.status = ipo.status === "LISTED" ? "LISTED" : "CLOSED";
         } else {
           update.finalizationStatus = "PENDING";
-          update.nextFinalizationRetryAt = new Date(
-            attemptedAt.getTime() + FINALIZATION_RETRY_MS,
-          );
         }
       }
 
@@ -178,11 +180,34 @@ const createFinalizationService = ({
 
       if (!result) continue;
 
-      if (hasCompleteFinalSnapshot(subscription)) {
+      if (snapshotComplete) {
         succeeded++;
+
+        if (checkpoint.isFinalCheckpoint) {
+          await issueService.markResolved({
+            ipoId: ipo._id,
+            issueType: "FINAL_SUBSCRIPTION",
+            resolutionNote:
+              "Final subscription snapshot captured successfully.",
+          });
+        }
+
         console.log(`[Finalization] ${ipo.companyName}: snapshot saved`);
       } else {
         failed++;
+
+        if (checkpoint.isFinalCheckpoint) {
+          await issueService.recordFailure({
+            ipoId: ipo._id,
+            issueType: "FINAL_SUBSCRIPTION",
+            error: errorMessage,
+            nextRetryAt: new Date(
+              attemptedAt.getTime() + FINALIZATION_RETRY_MS,
+            ),
+            retryWindowEndsAt: getFinalizationRetryDeadline(ipo.closeDate),
+          });
+        }
+
         console.warn(`[Finalization] ${ipo.companyName}: ${errorMessage}`);
       }
     }
@@ -201,16 +226,33 @@ const createFinalizationService = ({
       };
     }
 
-    const pendingIpos = await IpoModel.find({
-      finalizationStatus: "PENDING",
-      nextFinalizationRetryAt: { $lte: now },
-    }).lean();
+    const dueIssues = await issueService.findDueIssues({
+      issueType: "FINAL_SUBSCRIPTION",
+      now,
+    });
 
     let checked = 0;
     let succeeded = 0;
     let failed = 0;
 
-    for (const ipo of pendingIpos) {
+    if (!dueIssues.length) {
+      return { checked, succeeded, failed };
+    }
+
+    const ipoIds = dueIssues.map((issue) => issue.ipoId);
+
+    const pendingIpos = await IpoModel.find({
+      _id: { $in: ipoIds },
+      finalizationStatus: "PENDING",
+    }).lean();
+
+    const ipoMap = new Map(pendingIpos.map((ipo) => [String(ipo._id), ipo]));
+
+    for (const issue of dueIssues) {
+      const ipo = ipoMap.get(String(issue.ipoId));
+
+      if (!ipo) continue;
+
       checked++;
 
       let subscription = null;
@@ -228,47 +270,52 @@ const createFinalizationService = ({
 
       const attemptedAt = nowProvider();
 
-      const update = hasCompleteFinalSnapshot(subscription)
-        ? {
-            subscriptionDemand: buildSubscriptionSnapshot(
-              subscription,
-              attemptedAt,
-            ),
-            finalizationStatus: "COMPLETED",
-            finalSubscriptionCapturedAt: attemptedAt,
-            nextFinalizationRetryAt: null,
-            finalizationLastAttemptAt: attemptedAt,
-            finalizationLastError: null,
-            status: ipo.status === "LISTED" ? "LISTED" : "CLOSED",
-          }
-        : {
-            nextFinalizationRetryAt: new Date(
-              attemptedAt.getTime() + FINALIZATION_RETRY_MS,
-            ),
-            finalizationLastAttemptAt: attemptedAt,
-            finalizationLastError: errorMessage,
-          };
-      const result = await IpoModel.findOneAndUpdate(
-        {
-          _id: ipo._id,
-          status: ipo.status,
-          finalizationStatus: "PENDING",
-          nextFinalizationRetryAt: { $lte: now },
-        },
-        { $set: update },
-        {
-          returnDocument: "after",
-          runValidators: true,
-        },
-      );
-
-      if (!result) continue;
-
       if (hasCompleteFinalSnapshot(subscription)) {
+        const updateResult = await IpoModel.findOneAndUpdate(
+          {
+            _id: ipo._id,
+            status: ipo.status,
+            finalizationStatus: "PENDING",
+          },
+          {
+            $set: {
+              subscriptionDemand: buildSubscriptionSnapshot(
+                subscription,
+                attemptedAt,
+              ),
+              finalizationStatus: "COMPLETED",
+              finalSubscriptionCapturedAt: attemptedAt,
+              status: ipo.status === "LISTED" ? "LISTED" : "CLOSED",
+            },
+          },
+          {
+            returnDocument: "after",
+            runValidators: true,
+          },
+        );
+
+        if (!updateResult) continue;
+
+        await issueService.markResolved({
+          ipoId: ipo._id,
+          issueType: "FINAL_SUBSCRIPTION",
+          resolutionNote: "Final subscription snapshot captured successfully.",
+        });
+
         succeeded++;
+
         console.log(`[Finalization Retry] ${ipo.companyName}: completed`);
       } else {
+        await issueService.recordFailure({
+          ipoId: ipo._id,
+          issueType: "FINAL_SUBSCRIPTION",
+          error: errorMessage,
+          nextRetryAt: new Date(attemptedAt.getTime() + FINALIZATION_RETRY_MS),
+          retryWindowEndsAt: issue.retryWindowEndsAt,
+        });
+
         failed++;
+
         console.warn(
           `[Finalization Retry] ${ipo.companyName}: ${errorMessage}`,
         );

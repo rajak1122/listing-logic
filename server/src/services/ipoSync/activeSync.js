@@ -257,10 +257,6 @@ const syncActiveIposData = async () => {
 
       actualListingPrice,
       actualListingGain,
-      nextListingRetryAt:
-        ipoStatus === "LISTED"
-          ? null
-          : (existingIpo?.nextListingRetryAt ?? null),
 
       priceBand,
 

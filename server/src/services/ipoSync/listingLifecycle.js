@@ -10,6 +10,38 @@ const getNextRetryAt = (date = new Date()) => {
   );
 };
 
+const IST_OFFSET_MS = 330 * 60 * 1000;
+
+const getIstDeadline = (sourceDate, hour, minute = 0) => {
+  if (!sourceDate) return null;
+
+  const date = new Date(sourceDate);
+
+  if (Number.isNaN(date.getTime())) return null;
+
+  const parts = new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+
+  const values = Object.fromEntries(
+    parts.map((part) => [part.type, part.value]),
+  );
+
+  const timestamp =
+    Date.UTC(
+      Number(values.year),
+      Number(values.month) - 1,
+      Number(values.day),
+      hour,
+      minute,
+    ) - IST_OFFSET_MS;
+
+  return new Date(timestamp);
+};
+
 const isListingPriceRetryWindowOpen = (date = new Date()) => {
   const hour = Number(
     new Intl.DateTimeFormat("en-IN", {
@@ -57,7 +89,6 @@ const promoteToListedIfComplete = async (ipo) => {
     {
       status: "LISTED",
       actualListingGain,
-      nextListingRetryAt: null,
       updatedAt: new Date(),
     },
     { returnDocument: "after", runValidators: true },
@@ -69,63 +100,11 @@ const promoteToListedIfComplete = async (ipo) => {
   return true;
 };
 
-const scheduleListingRetry = async (
-  ipo,
-  reason,
-  retryAfterMs = 6 * 60 * 60 * 1000,
-) => {
-  const nextListingRetryAt = new Date(Date.now() + retryAfterMs);
-  await Ipo.findOneAndUpdate(
-    { _id: ipo._id },
-    { nextListingRetryAt, updatedAt: new Date() },
-    { returnDocument: "after", runValidators: true },
-  );
-  console.log(
-    `[Listing Update] ${ipo.companyName} → ${reason}; retry after ${nextListingRetryAt.toISOString()}`,
-  );
-};
-
-const scheduleBseSecurityRetry = async (ipo, reason) => {
-  const nextBseSecurityRetryAt = getNextRetryAt();
-
-  await Ipo.findOneAndUpdate(
-    { _id: ipo._id },
-    {
-      nextBseSecurityRetryAt,
-      updatedAt: new Date(),
-    },
-    { returnDocument: "after", runValidators: true },
-  );
-
-  console.log(
-    `[BSE Security Retry] ${ipo.companyName} → ${reason}; next retry at ${nextBseSecurityRetryAt.toISOString()}`,
-  );
-};
-
-const scheduleListingPriceRetry = async (ipo, reason) => {
-  const nextListingRetryAt = getNextRetryAt();
-
-  await Ipo.findOneAndUpdate(
-    { _id: ipo._id },
-    {
-      nextListingRetryAt,
-      updatedAt: new Date(),
-    },
-    { returnDocument: "after", runValidators: true },
-  );
-
-  console.log(
-    `[Listing Price Retry] ${ipo.companyName} → ${reason}; next retry at ${nextListingRetryAt.toISOString()}`,
-  );
-};
-
 module.exports = {
   calculateListingGain,
   hasCompleteListingResult,
   promoteToListedIfComplete,
-  scheduleListingRetry,
   getNextRetryAt,
-  scheduleBseSecurityRetry,
-  scheduleListingPriceRetry,
+  getIstDeadline,
   isListingPriceRetryWindowOpen,
 };

@@ -48,6 +48,12 @@ const ipoSchema = new mongoose.Schema(
       trim: true,
       default: null,
     },
+    isin: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: null,
+    },
     exchange: {
       type: String,
       enum: ["NSE", "BSE", "NSE & BSE"],
@@ -107,20 +113,11 @@ const ipoSchema = new mongoose.Schema(
       default: null,
     },
 
-    nextFinalizationRetryAt: {
-      type: Date,
-      default: null,
-    },
-
     finalizationLastAttemptAt: {
       type: Date,
       default: null,
     },
 
-    finalizationLastError: {
-      type: String,
-      default: null,
-    },
     bseIpoNumber: { type: String, default: null, trim: true },
     bseIpoDirectoryCode: {
       type: String,
@@ -141,13 +138,6 @@ const ipoSchema = new mongoose.Schema(
     },
     actualListingPrice: { type: Number, default: null },
     actualListingGain: { type: Number, default: null },
-    // Throttle retries when an IPO has closed but exchange listing data is not available yet.
-    nextListingRetryAt: { type: Date, default: null },
-    // Separate retry schedule for BSE security-code discovery.
-    nextBseSecurityRetryAt: {
-      type: Date,
-      default: null,
-    },
 
     // Current financial snapshot. Unknown values remain null, not zero.
     financials: {

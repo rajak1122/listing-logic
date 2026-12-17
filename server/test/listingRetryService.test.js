@@ -5,6 +5,39 @@ const {
   createListingRetryService,
 } = require("../src/services/ipoSync/listingRetryService");
 
+const fakeIssueService = {
+  findIssue: async () => null,
+  recordFailure: async () => ({
+    acknowledged: true,
+  }),
+  markResolved: async () => ({
+    modifiedCount: 1,
+  }),
+};
+
+const createTrackingIssueService = () => {
+  const calls = {
+    failures: [],
+    resolved: [],
+  };
+
+  return {
+    calls,
+
+    findIssue: async () => null,
+
+    recordFailure: async (payload) => {
+      calls.failures.push(payload);
+      return { acknowledged: true };
+    },
+
+    markResolved: async (payload) => {
+      calls.resolved.push(payload);
+      return { modifiedCount: 1 };
+    },
+  };
+};
+
 test("listing price API is not called before 10 AM IST", async () => {
   let listingPriceCalls = 0;
   let securityCodeCalls = 0;
@@ -32,7 +65,7 @@ test("listing price API is not called before 10 AM IST", async () => {
 
   const service = createListingRetryService({
     IpoModel: fakeIpoModel,
-
+    issueService: fakeIssueService,
     fetchSecurityCode: async () => {
       securityCodeCalls++;
       return "123456";
@@ -60,8 +93,8 @@ test("listing price API is not called before 10 AM IST", async () => {
 });
 
 test("missing BSE security code schedules a retry before 10 AM", async () => {
-  let securityRetryCalls = 0;
   let listingPriceCalls = 0;
+  const issueService = createTrackingIssueService();
 
   const fakeIpo = {
     _id: "ipo-test-2",
@@ -85,7 +118,7 @@ test("missing BSE security code schedules a retry before 10 AM", async () => {
 
   const service = createListingRetryService({
     IpoModel: fakeIpoModel,
-
+    issueService,
     fetchSecurityCode: async () => null,
 
     fetchListingPrice: async () => {
@@ -95,22 +128,24 @@ test("missing BSE security code schedules a retry before 10 AM", async () => {
 
     nowProvider: () => new Date("2026-12-08T03:31:33.000Z"),
 
-    scheduleSecurityRetry: async () => {
-      securityRetryCalls++;
-    },
-
     isPriceWindowOpen: () => false,
   });
 
   const result = await service.processDueListingRetries();
 
-  assert.equal(securityRetryCalls, 1);
+  assert.equal(issueService.calls.failures.length, 1);
+
+  assert.equal(issueService.calls.failures[0].issueType, "BSE_SECURITY_CODE");
+
+  assert.equal(issueService.calls.failures[0].ipoId, "ipo-test-2");
+
   assert.equal(listingPriceCalls, 0);
   assert.equal(result.securityRetriesScheduled, 1);
   assert.equal(result.priceAttempts, 0);
 });
 
 test("successfully discovered BSE security code is saved", async () => {
+  const issueService = createTrackingIssueService();
   let savedUpdate = null;
 
   const fakeIpo = {
@@ -140,7 +175,7 @@ test("successfully discovered BSE security code is saved", async () => {
 
   const service = createListingRetryService({
     IpoModel: fakeIpoModel,
-
+    issueService,
     fetchSecurityCode: async () => "123456",
 
     fetchListingPrice: async () => {
@@ -164,14 +199,19 @@ test("successfully discovered BSE security code is saved", async () => {
 
   assert.equal(savedUpdate.$set.bseScripCode, "123456");
 
-  assert.equal(savedUpdate.$set.nextBseSecurityRetryAt, null);
+  assert.equal(
+    Object.hasOwn(savedUpdate.$set, "nextBseSecurityRetryAt"),
+    false,
+  );
+
+  assert.equal(issueService.calls.resolved.length, 1);
+
+  assert.equal(issueService.calls.resolved[0].issueType, "BSE_SECURITY_CODE");
 });
 
 test("unavailable listing price schedules the next retry", async () => {
   let listingPriceCalls = 0;
-  let priceRetryCalls = 0;
-  let scheduledIpo = null;
-  let scheduledReason = "";
+  const issueService = createTrackingIssueService();
 
   const fakeIpo = {
     _id: "ipo-test-4",
@@ -195,7 +235,7 @@ test("unavailable listing price schedules the next retry", async () => {
 
   const service = createListingRetryService({
     IpoModel: fakeIpoModel,
-
+    issueService,
     fetchSecurityCode: async () => {
       assert.fail("Existing BSE security code should be reused");
     },
@@ -208,24 +248,22 @@ test("unavailable listing price schedules the next retry", async () => {
     nowProvider: () => new Date("2026-12-08T04:31:33.000Z"),
 
     isPriceWindowOpen: () => true,
-
-    schedulePriceRetry: async (ipo, reason) => {
-      priceRetryCalls++;
-      scheduledIpo = ipo;
-      scheduledReason = reason;
-    },
-
-    scheduleSecurityRetry: async () => {
-      assert.fail("Security-code retry should not be scheduled");
-    },
   });
 
   const result = await service.processDueListingRetries();
 
   assert.equal(listingPriceCalls, 1);
-  assert.equal(priceRetryCalls, 1);
-  assert.equal(scheduledIpo._id, "ipo-test-4");
-  assert.match(scheduledReason, /listing price unavailable/i);
+
+  assert.equal(issueService.calls.failures.length, 1);
+
+  assert.equal(issueService.calls.failures[0].issueType, "LISTING_PRICE");
+
+  assert.equal(issueService.calls.failures[0].ipoId, "ipo-test-4");
+
+  assert.match(
+    issueService.calls.failures[0].error.message,
+    /opening price|listing gain/i,
+  );
 
   assert.equal(result.priceAttempts, 1);
   assert.equal(result.priceRetriesScheduled, 1);
@@ -235,6 +273,7 @@ test("unavailable listing price schedules the next retry", async () => {
 test("valid listing price saves result and marks IPO as LISTED", async () => {
   let savedUpdate = null;
   let listingPriceCalls = 0;
+  const issueService = createTrackingIssueService();
 
   const fakeIpo = {
     _id: "ipo-test-5",
@@ -263,7 +302,7 @@ test("valid listing price saves result and marks IPO as LISTED", async () => {
 
   const service = createListingRetryService({
     IpoModel: fakeIpoModel,
-
+    issueService,
     fetchListingPrice: async () => {
       listingPriceCalls++;
       return { openingPrice: 120 };
@@ -284,9 +323,16 @@ test("valid listing price saves result and marks IPO as LISTED", async () => {
   assert.equal(savedUpdate.$set.actualListingPrice, 120);
   assert.equal(savedUpdate.$set.actualListingGain, 20);
   assert.equal(savedUpdate.$set.status, "LISTED");
+  assert.equal(
+    Object.hasOwn(savedUpdate.$set, "nextBseSecurityRetryAt"),
+    false,
+  );
 
-  assert.equal(savedUpdate.$set.nextBseSecurityRetryAt, null);
-  assert.equal(savedUpdate.$set.nextListingRetryAt, null);
+  assert.equal(Object.hasOwn(savedUpdate.$set, "nextListingRetryAt"), false);
+
+  assert.equal(issueService.calls.resolved.length, 1);
+
+  assert.equal(issueService.calls.resolved[0].issueType, "LISTING_PRICE");
 });
 
 test("already LISTED IPO is excluded from retry processing", async () => {
@@ -301,7 +347,7 @@ test("already LISTED IPO is excluded from retry processing", async () => {
 
   const service = createListingRetryService({
     IpoModel: fakeIpoModel,
-
+    issueService: fakeIssueService,
     fetchSecurityCode: async () => {
       securityCodeCalls++;
       return "123456";

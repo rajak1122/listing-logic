@@ -5,6 +5,33 @@ const {
   createFinalizationService,
 } = require("../src/services/ipoSync/finalizationService");
 
+const createFakeIssueService = (dueIssues = []) => {
+  const calls = {
+    failures: [],
+    resolved: [],
+    dueQueries: [],
+  };
+
+  return {
+    calls,
+
+    findDueIssues: async (payload) => {
+      calls.dueQueries.push(payload);
+      return dueIssues;
+    },
+
+    recordFailure: async (payload) => {
+      calls.failures.push(payload);
+      return { acknowledged: true };
+    },
+
+    markResolved: async (payload) => {
+      calls.resolved.push(payload);
+      return { modifiedCount: 1 };
+    },
+  };
+};
+
 const CLOSE_DATE = new Date("2026-12-02T18:29:59.999Z");
 
 // All times below are UTC equivalents of the stated IST times.
@@ -13,6 +40,8 @@ const IST_400 = new Date("2026-12-02T10:30:00.000Z");
 const IST_500 = new Date("2026-12-02T11:30:00.000Z");
 const IST_510 = new Date("2026-12-02T11:40:00.000Z");
 const IST_520 = new Date("2026-12-02T11:50:00.000Z");
+const IST_600 = new Date("2026-12-02T12:30:00.000Z");
+const IST_610 = new Date("2026-12-02T12:40:00.000Z");
 
 const makeCompleteSnapshot = () => ({
   qib: 10,
@@ -62,6 +91,13 @@ const createFakeIpoModel = (documents) => ({
               Array.isArray(query.status.$in) &&
               !query.status.$in.includes(ipo.status)
             ) {
+              return false;
+            }
+          }
+          if (query._id?.$in) {
+            const allowedIds = new Set(query._id.$in.map((id) => String(id)));
+
+            if (!allowedIds.has(String(ipo._id))) {
               return false;
             }
           }
@@ -149,9 +185,15 @@ const createFakeIpoModel = (documents) => ({
   },
 });
 
-const createTestService = (ipo, fetchFinalSubscription, nowProvider) =>
+const createTestService = (
+  ipo,
+  fetchFinalSubscription,
+  nowProvider,
+  issueService = createFakeIssueService(),
+) =>
   createFinalizationService({
     IpoModel: createFakeIpoModel([ipo]),
+    issueService,
     fetchFinalSubscription,
     nowProvider,
   });
@@ -187,6 +229,7 @@ test("Finalization: 3:30 PM saves a complete monitoring snapshot", async () => {
 
 test("Finalization: intermediate checkpoint failure waits for next slot", async () => {
   const ipo = makeIpo();
+  const issueService = createFakeIssueService();
 
   let currentTime = IST_330;
   let fetchCalls = 0;
@@ -198,14 +241,14 @@ test("Finalization: intermediate checkpoint failure waits for next slot", async 
       return null;
     },
     () => currentTime,
+    issueService,
   );
 
   const firstResult = await service.processScheduledCheckpoints();
 
   assert.equal(firstResult.failed, 1);
   assert.equal(ipo.finalizationStatus, "NOT_STARTED");
-  assert.equal(ipo.nextFinalizationRetryAt, null);
-
+  assert.equal(issueService.calls.failures.length, 0);
   currentTime = IST_400;
 
   const secondResult = await service.processScheduledCheckpoints();
@@ -220,11 +263,13 @@ test("Finalization: intermediate checkpoint failure waits for next slot", async 
 
 test("Finalization: 5 PM failure enters persistent retry mode", async () => {
   const ipo = makeIpo();
+  const issueService = createFakeIssueService();
 
   const service = createTestService(
     ipo,
     async () => null,
     () => IST_500,
+    issueService,
   );
 
   const result = await service.processScheduledCheckpoints();
@@ -232,22 +277,28 @@ test("Finalization: 5 PM failure enters persistent retry mode", async () => {
   assert.equal(result.failed, 1);
   assert.equal(ipo.status, "ACTIVE");
   assert.equal(ipo.finalizationStatus, "PENDING");
+  assert.equal(issueService.calls.failures.length, 1);
 
-  assert.equal(
-    ipo.nextFinalizationRetryAt.toISOString(),
-    IST_510.toISOString(),
-  );
+  const failure = issueService.calls.failures[0];
 
-  assert.ok(ipo.finalizationLastError);
+  assert.equal(failure.issueType, "FINAL_SUBSCRIPTION");
+  assert.equal(String(failure.ipoId), "ipo-1");
+
+  assert.equal(failure.nextRetryAt.toISOString(), IST_510.toISOString());
+
+  assert.ok(failure.retryWindowEndsAt instanceof Date);
+  assert.ok(failure.retryWindowEndsAt > failure.nextRetryAt);
 });
 
 test("Finalization: 5 PM success closes IPO and completes finalization", async () => {
   const ipo = makeIpo();
+  const issueService = createFakeIssueService();
 
   const service = createTestService(
     ipo,
     async () => makeCompleteSnapshot(),
     () => IST_500,
+    issueService,
   );
 
   const result = await service.processScheduledCheckpoints();
@@ -255,8 +306,11 @@ test("Finalization: 5 PM success closes IPO and completes finalization", async (
   assert.equal(result.succeeded, 1);
   assert.equal(ipo.status, "CLOSED");
   assert.equal(ipo.finalizationStatus, "COMPLETED");
-  assert.equal(ipo.nextFinalizationRetryAt, null);
-  assert.equal(ipo.finalizationLastError, null);
+  assert.equal(issueService.calls.resolved.length, 1);
+
+  assert.equal(issueService.calls.resolved[0].issueType, "FINAL_SUBSCRIPTION");
+
+  assert.equal(String(issueService.calls.resolved[0].ipoId), "ipo-1");
 
   assert.equal(
     ipo.finalSubscriptionCapturedAt.toISOString(),
@@ -268,11 +322,13 @@ test("Finalization: legacy CLOSED IPO completes finalization", async () => {
   const ipo = makeIpo({
     status: "CLOSED",
   });
+  const issueService = createFakeIssueService();
 
   const service = createTestService(
     ipo,
     async () => makeCompleteSnapshot(),
     () => IST_500,
+    issueService,
   );
 
   const result = await service.processScheduledCheckpoints();
@@ -280,8 +336,11 @@ test("Finalization: legacy CLOSED IPO completes finalization", async () => {
   assert.equal(result.succeeded, 1);
   assert.equal(ipo.status, "CLOSED");
   assert.equal(ipo.finalizationStatus, "COMPLETED");
-  assert.equal(ipo.nextFinalizationRetryAt, null);
-  assert.equal(ipo.finalizationLastError, null);
+  assert.equal(issueService.calls.resolved.length, 1);
+
+  assert.equal(issueService.calls.resolved[0].issueType, "FINAL_SUBSCRIPTION");
+
+  assert.equal(String(issueService.calls.resolved[0].ipoId), "ipo-1");
 
   assert.equal(
     ipo.finalSubscriptionCapturedAt.toISOString(),
@@ -294,6 +353,15 @@ test("Finalization: legacy CLOSED IPO completes finalization", async () => {
 // ==========================================
 
 test("Finalization retry: failure schedules another 10-minute retry", async () => {
+  const issue = {
+    ipoId: "ipo-1",
+    issueType: "FINAL_SUBSCRIPTION",
+    status: "RETRYING",
+    nextRetryAt: IST_510,
+    retryWindowEndsAt: new Date("2026-12-02T12:30:00.000Z"),
+  };
+
+  const issueService = createFakeIssueService([issue]);
   const ipo = makeIpo({
     finalizationStatus: "PENDING",
     nextFinalizationRetryAt: IST_510,
@@ -303,6 +371,7 @@ test("Finalization retry: failure schedules another 10-minute retry", async () =
     ipo,
     async () => null,
     () => IST_510,
+    issueService,
   );
 
   const result = await service.processDueFinalizationRetries();
@@ -311,22 +380,41 @@ test("Finalization retry: failure schedules another 10-minute retry", async () =
   assert.equal(ipo.status, "ACTIVE");
   assert.equal(ipo.finalizationStatus, "PENDING");
 
+  assert.equal(issueService.calls.failures.length, 1);
+
+  const failure = issueService.calls.failures[0];
+
+  assert.equal(failure.issueType, "FINAL_SUBSCRIPTION");
+  assert.equal(String(failure.ipoId), "ipo-1");
+
+  assert.equal(failure.nextRetryAt.toISOString(), IST_520.toISOString());
+
   assert.equal(
-    ipo.nextFinalizationRetryAt.toISOString(),
-    IST_520.toISOString(),
+    failure.retryWindowEndsAt.toISOString(),
+    issue.retryWindowEndsAt.toISOString(),
   );
 });
 
 test("Finalization retry: success completes IPO and stops retries", async () => {
+  const issue = {
+    ipoId: "ipo-1",
+    issueType: "FINAL_SUBSCRIPTION",
+    status: "RETRYING",
+    nextRetryAt: IST_510,
+    retryWindowEndsAt: new Date("2026-12-02T12:30:00.000Z"),
+  };
+
+  const issueService = createFakeIssueService([issue]);
+
   const ipo = makeIpo({
     finalizationStatus: "PENDING",
-    nextFinalizationRetryAt: IST_510,
   });
 
   const service = createTestService(
     ipo,
     async () => makeCompleteSnapshot(),
     () => IST_510,
+    issueService,
   );
 
   const result = await service.processDueFinalizationRetries();
@@ -334,19 +422,24 @@ test("Finalization retry: success completes IPO and stops retries", async () => 
   assert.equal(result.succeeded, 1);
   assert.equal(ipo.status, "CLOSED");
   assert.equal(ipo.finalizationStatus, "COMPLETED");
-  assert.equal(ipo.nextFinalizationRetryAt, null);
-  assert.equal(ipo.finalizationLastError, null);
+  assert.equal(issueService.calls.resolved.length, 1);
+
+  assert.equal(issueService.calls.resolved[0].issueType, "FINAL_SUBSCRIPTION");
+
+  assert.equal(String(issueService.calls.resolved[0].ipoId), "ipo-1");
 });
 
 test("Finalization: legacy LISTED IPO preserves LISTED status", async () => {
   const ipo = makeIpo({
     status: "LISTED",
   });
+  const issueService = createFakeIssueService();
 
   const service = createTestService(
     ipo,
     async () => makeCompleteSnapshot(),
     () => IST_500,
+    issueService,
   );
 
   const result = await service.processScheduledCheckpoints();
@@ -354,11 +447,67 @@ test("Finalization: legacy LISTED IPO preserves LISTED status", async () => {
   assert.equal(result.succeeded, 1);
   assert.equal(ipo.status, "LISTED");
   assert.equal(ipo.finalizationStatus, "COMPLETED");
-  assert.equal(ipo.nextFinalizationRetryAt, null);
-  assert.equal(ipo.finalizationLastError, null);
+  assert.equal(issueService.calls.resolved.length, 1);
+
+  assert.equal(issueService.calls.resolved[0].issueType, "FINAL_SUBSCRIPTION");
+
+  assert.equal(String(issueService.calls.resolved[0].ipoId), "ipo-1");
 
   assert.equal(
     ipo.finalSubscriptionCapturedAt.toISOString(),
     IST_500.toISOString(),
   );
+});
+test("Finalization retry: 6 PM is the final attempt and failure escalates to Admin", async () => {
+  const issue = {
+    ipoId: "ipo-1",
+    issueType: "FINAL_SUBSCRIPTION",
+    status: "RETRYING",
+    nextRetryAt: IST_600,
+    retryWindowEndsAt: IST_600,
+  };
+
+  const issueService = createFakeIssueService([issue]);
+
+  const ipo = makeIpo({
+    finalizationStatus: "PENDING",
+  });
+
+  let fetchCalls = 0;
+
+  const service = createTestService(
+    ipo,
+    async () => {
+      fetchCalls++;
+      return null;
+    },
+    () => IST_600,
+    issueService,
+  );
+
+  const result = await service.processDueFinalizationRetries();
+
+  assert.equal(result.checked, 1);
+  assert.equal(result.failed, 1);
+  assert.equal(result.succeeded, 0);
+  assert.equal(fetchCalls, 1);
+
+  assert.equal(issueService.calls.dueQueries.length, 1);
+
+  assert.equal(
+    issueService.calls.dueQueries[0].now.toISOString(),
+    IST_600.toISOString(),
+  );
+
+  assert.equal(issueService.calls.failures.length, 1);
+
+  const failure = issueService.calls.failures[0];
+
+  assert.equal(failure.issueType, "FINAL_SUBSCRIPTION");
+
+  assert.equal(failure.nextRetryAt.toISOString(), IST_610.toISOString());
+
+  assert.equal(failure.retryWindowEndsAt.toISOString(), IST_600.toISOString());
+
+  assert.ok(failure.nextRetryAt > failure.retryWindowEndsAt);
 });
