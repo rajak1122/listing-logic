@@ -981,8 +981,8 @@ const OperationalIssues = () => {
       {/* Issue Detail Panel */}
 
       {(selectedIssue || detailLoading) && (
-        <div className="fixed inset-0 z-[100] bg-black/75 backdrop-blur-md overflow-y-auto overscroll-contain p-4">
-          <div className="glass-card w-full max-w-2xl mx-auto my-4 p-5 sm:p-7">
+        <div className="fixed inset-0 z-[9999] flex items-start justify-center overflow-y-auto overscroll-contain bg-slate-950/35 backdrop-blur-2xl p-3 sm:p-4">
+          <div className="glass-card w-full max-w-2xl mx-auto my-0 max-h-[calc(100dvh-1.5rem)] overflow-y-auto overscroll-contain p-5 sm:p-7">
             <div className="flex items-start justify-between gap-4 mb-6">
               <div>
                 <p className="text-[10px] uppercase tracking-widest text-emerald-400 font-semibold">
