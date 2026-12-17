@@ -370,13 +370,21 @@ const OperationalIssues = () => {
       setNotice(response.message || "Issue resolved successfully.");
       setResolutionNote("");
 
-      if (isBseCodeIssue) {
-        // Close the old issue modal and show the updated recovery tracker.
+      if (isBseCodeIssue || isFinalSubscription) {
+        // Close the resolved issue so the success notice remains visible.
         setSelectedIssue(null);
         setBseScripCode("");
         setIsin("");
+        setQib("");
+        setNii("");
+        setRii("");
+        setOverallSubscriptionRate("");
 
-        await Promise.all([loadIssues(), loadListingRecoveries()]);
+        if (isBseCodeIssue) {
+          await Promise.all([loadIssues(), loadListingRecoveries()]);
+        } else {
+          await loadIssues();
+        }
       } else {
         await Promise.all([loadIssues(), openIssueDetails(resolvedIssueId)]);
       }
