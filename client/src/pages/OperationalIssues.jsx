@@ -99,6 +99,10 @@ const OperationalIssues = () => {
   const [resolutionNote, setResolutionNote] = useState("");
   const [bseScripCode, setBseScripCode] = useState("");
   const [isin, setIsin] = useState("");
+  const [qib, setQib] = useState("");
+  const [nii, setNii] = useState("");
+  const [rii, setRii] = useState("");
+  const [overallSubscriptionRate, setOverallSubscriptionRate] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
 
@@ -244,6 +248,10 @@ const OperationalIssues = () => {
       setResolutionNote("");
       setBseScripCode("");
       setIsin("");
+      setQib("");
+      setNii("");
+      setRii("");
+      setOverallSubscriptionRate("");
       setNotice("");
       setError("");
 
@@ -254,6 +262,16 @@ const OperationalIssues = () => {
       setSelectedIssue(response.data);
       setBseScripCode(response.data?.ipoId?.bseScripCode || "");
       setIsin(response.data?.ipoId?.isin || "");
+
+      const subscriptionDemand = response.data?.ipoId?.subscriptionDemand || {};
+      setQib(subscriptionDemand.qib == null ? "" : String(subscriptionDemand.qib));
+      setNii(subscriptionDemand.nii == null ? "" : String(subscriptionDemand.nii));
+      setRii(subscriptionDemand.retail == null ? "" : String(subscriptionDemand.retail));
+      setOverallSubscriptionRate(
+        subscriptionDemand.overallSubscriptionRate == null
+          ? ""
+          : String(subscriptionDemand.overallSubscriptionRate),
+      );
     } catch (err) {
       console.error("[Operational Issue Details]", err);
       setError(err.message || "Unable to load issue details.");
@@ -289,12 +307,34 @@ const OperationalIssues = () => {
       return;
     }
 
+    const isFinalSubscriptionIssue =
+      selectedIssue.issueType === "FINAL_SUBSCRIPTION";
+
+    if (isFinalSubscriptionIssue) {
+      const subscriptionValues = [
+        ["QIB", qib],
+        ["NII", nii],
+        ["RII", rii],
+        ["Overall", overallSubscriptionRate],
+      ];
+
+      for (const [label, rawValue] of subscriptionValues) {
+        const value = rawValue.trim();
+        if (!value || !Number.isFinite(Number(value)) || Number(value) < 0) {
+          setError(label + " subscription must be a valid non-negative number.");
+          return;
+        }
+      }
+    }
+
     try {
       setResolving(true);
       setError("");
       setNotice("");
 
       const isBseCodeIssue = selectedIssue.issueType === "BSE_SECURITY_CODE";
+      const isFinalSubscription =
+        selectedIssue.issueType === "FINAL_SUBSCRIPTION";
 
       const endpoint = isBseCodeIssue
         ? `/api/admins/operational-issues/${encodeURIComponent(
@@ -310,9 +350,17 @@ const OperationalIssues = () => {
             isin: isin.trim().toUpperCase(),
             resolutionNote: resolutionNote.trim(),
           }
-        : {
-            resolutionNote: resolutionNote.trim(),
-          };
+        : isFinalSubscription
+          ? {
+              qib: Number(qib),
+              nii: Number(nii),
+              rii: Number(rii),
+              overallSubscriptionRate: Number(overallSubscriptionRate),
+              resolutionNote: resolutionNote.trim(),
+            }
+          : {
+              resolutionNote: resolutionNote.trim(),
+            };
       const resolvedIssueId = selectedIssue._id;
       const response = await apiRequest(endpoint, {
         method: "PATCH",
@@ -1026,6 +1074,106 @@ const OperationalIssues = () => {
                       </p>
                     </div>
                   )}
+
+                  {selectedIssue.status === "NEEDS_ADMIN" &&
+                    selectedIssue.issueType === "FINAL_SUBSCRIPTION" && (
+                      <form
+                        onSubmit={handleResolve}
+                        className="rounded-xl bg-white/[0.025] border border-white/10 p-4 sm:p-5"
+                      >
+                        <div className="flex items-center gap-2 mb-3">
+                          <FiShield className="text-emerald-400" />
+                          <h3 className="text-sm font-semibold text-white">
+                            Final Subscription Manual Entry
+                          </h3>
+                        </div>
+
+                        <p className="text-xs text-slate-400 mb-4">
+                          Enter the verified final subscription figures. These values
+                          will replace the current IPO subscription snapshot.
+                        </p>
+
+                        {[
+                          { label: "QIB Subscription (x)", value: qib, setter: setQib },
+                          { label: "NII Subscription (x)", value: nii, setter: setNii },
+                          { label: "RII Subscription (x)", value: rii, setter: setRii },
+                          {
+                            label: "Overall Subscription (x)",
+                            value: overallSubscriptionRate,
+                            setter: setOverallSubscriptionRate,
+                          },
+                        ].map((field) => (
+                          <div className="mb-4" key={field.label}>
+                            <label className="block text-xs font-medium text-slate-300 mb-2">
+                              {field.label}
+                            </label>
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              inputMode="decimal"
+                              value={field.value}
+                              onChange={(event) => field.setter(event.target.value)}
+                              placeholder="Enter verified subscription value"
+                              className="w-full rounded-xl bg-black/20 border border-white/10 px-4 py-3 text-sm text-white placeholder-slate-500 outline-none focus:border-emerald-400/50 transition"
+                            />
+                          </div>
+                        ))}
+
+                        <div className="mb-4 rounded-lg bg-black/20 border border-white/[0.07] p-3">
+                          <p className="text-[10px] uppercase tracking-wider text-slate-500 mb-2">
+                            Existing snapshot
+                          </p>
+                          <div className="grid grid-cols-2 gap-2 text-xs text-slate-300">
+                            <p>QIB: {selectedIssue.ipoId?.subscriptionDemand?.qib ?? "—"}x</p>
+                            <p>NII: {selectedIssue.ipoId?.subscriptionDemand?.nii ?? "—"}x</p>
+                            <p>RII: {selectedIssue.ipoId?.subscriptionDemand?.retail ?? "—"}x</p>
+                            <p>Overall: {selectedIssue.ipoId?.subscriptionDemand?.overallSubscriptionRate ?? "—"}x</p>
+                          </div>
+                        </div>
+
+                        <div className="mb-4">
+                          <label className="block text-xs font-medium text-slate-300 mb-2">
+                            Resolution Note
+                          </label>
+                          <textarea
+                            value={resolutionNote}
+                            onChange={(event) => setResolutionNote(event.target.value)}
+                            maxLength={2000}
+                            rows={3}
+                            placeholder="Mention the source used to verify the final subscription figures..."
+                            className="w-full resize-y rounded-xl bg-black/20 border border-white/10 p-3 text-sm text-white placeholder-slate-500 outline-none focus:border-emerald-400/50"
+                          />
+                          <p className="text-[10px] text-slate-500 mt-1">
+                            {resolutionNote.length}/2000 characters
+                          </p>
+                        </div>
+
+                        <div className="flex justify-end">
+                          <button
+                            type="submit"
+                            disabled={
+                              resolving ||
+                              !resolutionNote.trim() ||
+                              [qib, nii, rii, overallSubscriptionRate].some(
+                                (value) =>
+                                  !value.trim() ||
+                                  !Number.isFinite(Number(value)) ||
+                                  Number(value) < 0,
+                              )
+                            }
+                            className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-emerald-400/10 border border-emerald-400/30 text-emerald-300 text-xs font-semibold hover:bg-emerald-400/20 transition disabled:opacity-40 disabled:cursor-not-allowed"
+                          >
+                            {resolving ? (
+                              <FiLoader className="animate-spin" />
+                            ) : (
+                              <FiCheckCircle />
+                            )}
+                            {resolving ? "Saving..." : "Save Final Subscription"}
+                          </button>
+                        </div>
+                      </form>
+                    )}
 
                   {selectedIssue.status === "NEEDS_ADMIN" &&
                     selectedIssue.issueType === "BSE_SECURITY_CODE" && (
