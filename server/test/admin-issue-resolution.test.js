@@ -4,6 +4,7 @@ const mongoose = require("mongoose");
 
 const IpoOperationalIssue = require("../src/models/IpoOperationalIssue");
 const AdminAudit = require("../src/models/AdminAudit");
+const Ipo = require("../src/models/Ipo");
 const {
   resolveOperationalIssueByAdmin,
 } = require("../src/controllers/adminController");
@@ -46,13 +47,15 @@ const createResponse = () => {
  */
 const createHarness = (
   t,
-  {
-    issue = createIssue(),
-    modifiedCount = 1,
-    auditError = null,
-  } = {},
+  { issue = createIssue(), modifiedCount = 1, auditError = null } = {},
 ) => {
   const auditEntries = [];
+  const ipo = {
+    _id: new mongoose.Types.ObjectId(IPO_ID),
+    companyName: "Test IPO Limited",
+    subscriptionDemand: {},
+    async save() {},
+  };
   let sessionEnded = false;
   let updateFilter = null;
   let updateDocument = null;
@@ -87,6 +90,12 @@ const createHarness = (
     },
   }));
 
+  t.mock.method(Ipo, "findById", () => ({
+    async session() {
+      return ipo;
+    },
+  }));
+
   t.mock.method(
     IpoOperationalIssue,
     "updateOne",
@@ -97,12 +106,16 @@ const createHarness = (
 
       const matchesIssue =
         issue &&
-        String(issue.ipoId._id) === String(filter.ipoId) &&
+        String(issue._id) === String(filter._id) &&
         issue.issueType === filter.issueType &&
         issue.status === filter.status;
 
       if (!matchesIssue || modifiedCount !== 1) {
-        return { acknowledged: true, matchedCount: matchesIssue ? 1 : 0, modifiedCount: 0 };
+        return {
+          acknowledged: true,
+          matchedCount: matchesIssue ? 1 : 0,
+          modifiedCount: 0,
+        };
       }
 
       Object.assign(issue, update.$set);
@@ -138,9 +151,18 @@ const createHarness = (
   };
 };
 
-const createRequest = ({ issueId = ISSUE_ID, resolutionNote = "Verified and corrected manually." } = {}) => ({
+const createRequest = ({
+  issueId = ISSUE_ID,
+  resolutionNote = "Verified and corrected manually.",
+} = {}) => ({
   params: { issueId },
-  body: { resolutionNote },
+  body: {
+    resolutionNote,
+    qib: 12.4,
+    nii: 5.6,
+    rii: 3.2,
+    overallSubscriptionRate: 7.8,
+  },
   admin: {
     firebaseUid: ADMIN_UID,
     email: "admin@example.com",
@@ -172,10 +194,7 @@ test("resolves a NEEDS_ADMIN issue and writes an audit entry", async (t) => {
   assert.equal(harness.updateOptions.session, harness.session);
 
   assert.equal(harness.auditEntries.length, 1);
-  assert.equal(
-    harness.auditEntries[0].action,
-    "OPERATIONAL_ISSUE_RESOLVED",
-  );
+  assert.equal(harness.auditEntries[0].action, "OPERATIONAL_ISSUE_RESOLVED");
   assert.equal(
     harness.auditEntries[0].targetEntityType,
     "IPO_OPERATIONAL_ISSUE",
@@ -197,7 +216,7 @@ test("rejects an invalid operational issue ID", async (t) => {
   assert.equal(res.statusCode, 400);
   assert.equal(res.body.success, false);
   assert.equal(harness.auditEntries.length, 0);
-  assert.equal(harness.sessionEnded, true);
+  assert.equal(harness.sessionEnded, false);
 });
 
 test("rejects a missing resolution note", async (t) => {
@@ -211,7 +230,7 @@ test("rejects a missing resolution note", async (t) => {
   assert.equal(res.statusCode, 400);
   assert.match(res.body.message, /resolution note is required/i);
   assert.equal(harness.auditEntries.length, 0);
-  assert.equal(harness.sessionEnded, true);
+  assert.equal(harness.sessionEnded, false);
 });
 
 test("rejects a blank resolution note", async (t) => {
@@ -226,7 +245,7 @@ test("rejects a blank resolution note", async (t) => {
   assert.equal(res.statusCode, 400);
   assert.match(res.body.message, /resolution note is required/i);
   assert.equal(harness.auditEntries.length, 0);
-  assert.equal(harness.sessionEnded, true);
+  assert.equal(harness.sessionEnded, false);
 });
 
 test("rejects a resolution note longer than 2000 characters", async (t) => {

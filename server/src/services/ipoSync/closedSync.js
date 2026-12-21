@@ -1,6 +1,11 @@
 const Ipo = require("../../models/Ipo");
 
-const { fetchOpenIpos, fetchBseIpoList } = require("../scraperService");
+const {
+  fetchOpenIpos,
+  fetchBseIpoList,
+  normalizeCompanyName,
+} = require("../scraperService");
+const { parseSourceDate } = require("./dateUtils");
 const { fetchCompanyFinancialsWithFallback } = require("./financialService");
 const {
   parseGmpValue,
@@ -38,6 +43,16 @@ const syncClosedIposData = async () => {
       continue;
     }
 
+    // Match the IPO with ScriptTick using normalized company names.
+    const normalizedCompanyName = normalizeCompanyName(ipo.companyName);
+
+    const matchingScriptTickIpo = liveIpos.find(
+      (item) =>
+        normalizeCompanyName(item.companyName) === normalizedCompanyName,
+    );
+
+    let chittorgarhListingDate = null;
+
     // Backfill historical financials once for closed IPOs still awaiting a listing result.
     // Failed/empty lookups are retried no more than once every 7 days.
     const lastFinancialAttempt = ipo.financialHistoryLastSynced
@@ -68,6 +83,7 @@ const syncClosedIposData = async () => {
         ipo.symbol || ipo.companyName,
         ipo.companyName,
       );
+      chittorgarhListingDate = parseSourceDate(result?.tentativeListingDate);
       const fetchedHistory = Array.isArray(result?.financialHistory)
         ? result.financialHistory
         : [];
@@ -97,9 +113,6 @@ const syncClosedIposData = async () => {
         ) {
           update.issueSizeCr = result.issueSizeCr;
         }
-        if (!ipo.tentativeListingDate && result?.tentativeListingDate) {
-          update.tentativeListingDate = result.tentativeListingDate;
-        }
 
         await Ipo.findOneAndUpdate({ _id: ipo._id }, update, {
           returnDocument: "after",
@@ -121,11 +134,46 @@ const syncClosedIposData = async () => {
       }
     }
 
-    const matchingScriptTickIpo = liveIpos.find(
-      (item) =>
-        item.companyName?.toLowerCase().trim() ===
-        ipo.companyName?.toLowerCase().trim(),
-    );
+    // Save listing date independently of financial data availability.
+    if (!ipo.tentativeListingDate) {
+      const scriptTickListingDate = parseSourceDate(
+        matchingScriptTickIpo?.dates?.listing,
+      );
+
+      // Primary: Chittorgarh
+      // Fallback: ScriptTick
+      const resolvedListingDate =
+        chittorgarhListingDate || scriptTickListingDate;
+
+      const listingDateSource = chittorgarhListingDate
+        ? "Chittorgarh"
+        : scriptTickListingDate
+          ? "ScriptTick"
+          : null;
+
+      if (resolvedListingDate) {
+        const dateUpdate = await Ipo.updateOne(
+          {
+            _id: ipo._id,
+            status: "CLOSED",
+            tentativeListingDate: null,
+          },
+          {
+            $set: {
+              tentativeListingDate: resolvedListingDate,
+            },
+          },
+        );
+
+        if (dateUpdate.modifiedCount > 0) {
+          updatedCount++;
+
+          console.log(
+            `[Listing Date Sync] ${ipo.companyName} → ${resolvedListingDate.toISOString()} (${listingDateSource})`,
+          );
+        }
+      }
+    }
 
     // --------------------------------
     // 3A. Update current GMP if ScriptTick match exists

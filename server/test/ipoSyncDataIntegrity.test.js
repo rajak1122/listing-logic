@@ -4,6 +4,10 @@ const assert = require("node:assert/strict");
 const Ipo = require("../src/models/Ipo");
 
 const {
+  resolveTentativeListingDate,
+} = require("../src/services/ipoSync/dateUtils");
+
+const {
   parseSourceDate,
   parseGmpValue,
   resolveGmpValue,
@@ -618,4 +622,55 @@ test("Sync runner: discovers IPOs before running finalization checkpoints", asyn
 
   assert.deepEqual(calls, ["active", "finalization", "closed"]);
   assert.equal(result.finalizationResult.succeeded, 1);
+});
+test("Listing date resolution: existing database date has highest priority", () => {
+  const existingDate = new Date("2026-12-20T00:00:00.000Z");
+
+  const result = resolveTentativeListingDate({
+    existingListingDate: existingDate,
+    chittorgarhListingDate: "2026-12-24T00:00:00.000Z",
+    scriptTickListingDate: "2026-12-25T00:00:00.000Z",
+  });
+
+  assert.equal(result.toISOString(), existingDate.toISOString());
+});
+
+test("Listing date resolution: Chittorgarh takes priority when database date is missing", () => {
+  const result = resolveTentativeListingDate({
+    existingListingDate: null,
+    chittorgarhListingDate: "2026-12-24T00:00:00.000Z",
+    scriptTickListingDate: "2026-12-25T00:00:00.000Z",
+  });
+
+  assert.equal(result.toISOString(), "2026-12-24T00:00:00.000Z");
+});
+
+test("Listing date resolution: ScriptTick is used when other sources are unavailable", () => {
+  const result = resolveTentativeListingDate({
+    existingListingDate: null,
+    chittorgarhListingDate: null,
+    scriptTickListingDate: "2026-12-25T00:00:00.000Z",
+  });
+
+  assert.equal(result.toISOString(), "2026-12-25T00:00:00.000Z");
+});
+
+test("Listing date resolution: invalid preferred dates fall back to the next valid source", () => {
+  const result = resolveTentativeListingDate({
+    existingListingDate: "invalid-date",
+    chittorgarhListingDate: "also-invalid",
+    scriptTickListingDate: "2026-12-25T00:00:00.000Z",
+  });
+
+  assert.equal(result.toISOString(), "2026-12-25T00:00:00.000Z");
+});
+
+test("Listing date resolution: returns null when all sources are unavailable", () => {
+  const result = resolveTentativeListingDate({
+    existingListingDate: null,
+    chittorgarhListingDate: null,
+    scriptTickListingDate: null,
+  });
+
+  assert.equal(result, null);
 });

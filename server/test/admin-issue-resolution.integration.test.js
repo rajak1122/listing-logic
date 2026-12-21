@@ -32,6 +32,10 @@ const createRequest = (issueId) => ({
   params: { issueId: String(issueId) },
   body: {
     resolutionNote: "Integration test: issue details reviewed and corrected.",
+    qib: 12.4,
+    nii: 5.6,
+    rii: 3.2,
+    overallSubscriptionRate: 7.8,
   },
   admin: {
     firebaseUid: ADMIN_UID,
@@ -117,7 +121,7 @@ const assertSafeTestDatabase = (testUri) => {
       );
     }
   }
-}
+};
 
 const ensureCollectionExists = async (Model) => {
   try {
@@ -141,6 +145,8 @@ const seedIssue = async () => {
   await Ipo.collection.insertOne({
     _id: ipoId,
     companyName: "Operational Issue Integration Test IPO",
+    upperPriceBand: 100,
+    status: "CLOSED",
   });
 
   await IpoOperationalIssue.collection.insertOne({
@@ -172,7 +178,10 @@ const cleanSeed = async ({ issueId, ipoId }) => {
 
 test(
   "MongoDB transaction integration: manual issue resolution and audit rollback",
-  { skip: !TEST_URI && "Set MONGO_TEST_URI to a dedicated MongoDB test database." },
+  {
+    skip:
+      !TEST_URI && "Set MONGO_TEST_URI to a dedicated MongoDB test database.",
+  },
   async (t) => {
     assertSafeTestDatabase(TEST_URI);
 
@@ -191,69 +200,84 @@ test(
     await ensureCollectionExists(IpoOperationalIssue);
     await ensureCollectionExists(AdminAudit);
 
-    await t.test("commits the issue update and audit entry together", async (st) => {
-      const seeded = await seedIssue();
+    await t.test(
+      "commits the issue update and audit entry together",
+      async (st) => {
+        const seeded = await seedIssue();
 
-      try {
-        const res = createResponse();
-        await resolveOperationalIssueByAdmin(createRequest(seeded.issueId), res);
+        try {
+          const res = createResponse();
+          await resolveOperationalIssueByAdmin(
+            createRequest(seeded.issueId),
+            res,
+          );
 
-        assert.equal(res.statusCode, 200, res.body?.message);
-        assert.equal(res.body.success, true);
+          assert.equal(res.statusCode, 200, res.body?.message);
+          assert.equal(res.body.success, true);
 
-        const savedIssue = await IpoOperationalIssue.findById(
-          seeded.issueId,
-        ).lean();
-        assert.equal(savedIssue.status, "RESOLVED");
-        assert.equal(savedIssue.resolvedBy, ADMIN_UID);
-        assert.equal(
-          savedIssue.resolutionNote,
-          "Integration test: issue details reviewed and corrected.",
-        );
+          const savedIssue = await IpoOperationalIssue.findById(
+            seeded.issueId,
+          ).lean();
+          assert.equal(savedIssue.status, "RESOLVED");
+          assert.equal(savedIssue.resolvedBy, ADMIN_UID);
+          assert.equal(
+            savedIssue.resolutionNote,
+            "Integration test: issue details reviewed and corrected.",
+          );
 
-        const audit = await AdminAudit.findOne({
-          targetEntityId: String(seeded.issueId),
-          action: "OPERATIONAL_ISSUE_RESOLVED",
-        }).lean();
+          const audit = await AdminAudit.findOne({
+            targetEntityId: String(seeded.issueId),
+            action: "OPERATIONAL_ISSUE_RESOLVED",
+          }).lean();
 
-        assert.ok(audit, "Expected the matching audit document to be persisted");
-        assert.equal(audit.actorFirebaseUid, ADMIN_UID);
-        assert.equal(audit.targetEntityType, "IPO_OPERATIONAL_ISSUE");
-      } finally {
-        await cleanSeed(seeded);
-      }
-    });
+          assert.ok(
+            audit,
+            "Expected the matching audit document to be persisted",
+          );
+          assert.equal(audit.actorFirebaseUid, ADMIN_UID);
+          assert.equal(audit.targetEntityType, "IPO_OPERATIONAL_ISSUE");
+        } finally {
+          await cleanSeed(seeded);
+        }
+      },
+    );
 
-    await t.test("rolls back the real issue update when audit creation fails", async (st) => {
-      const seeded = await seedIssue();
+    await t.test(
+      "rolls back the real issue update when audit creation fails",
+      async (st) => {
+        const seeded = await seedIssue();
 
-      try {
-        st.mock.method(AdminAudit, "create", async () => {
-          throw new Error("Simulated audit persistence failure");
-        });
+        try {
+          st.mock.method(AdminAudit, "create", async () => {
+            throw new Error("Simulated audit persistence failure");
+          });
 
-        const res = createResponse();
-        await resolveOperationalIssueByAdmin(createRequest(seeded.issueId), res);
+          const res = createResponse();
+          await resolveOperationalIssueByAdmin(
+            createRequest(seeded.issueId),
+            res,
+          );
 
-        assert.equal(res.statusCode, 500);
-        assert.equal(res.body.success, false);
+          assert.equal(res.statusCode, 500);
+          assert.equal(res.body.success, false);
 
-        // This is the key assertion: the database update must have been part
-        // of the same transaction and therefore must not survive the failure.
-        const savedIssue = await IpoOperationalIssue.findById(
-          seeded.issueId,
-        ).lean();
-        assert.equal(savedIssue.status, "NEEDS_ADMIN");
-        assert.equal(savedIssue.resolvedAt, undefined);
-        assert.equal(savedIssue.resolvedBy, undefined);
+          // This is the key assertion: the database update must have been part
+          // of the same transaction and therefore must not survive the failure.
+          const savedIssue = await IpoOperationalIssue.findById(
+            seeded.issueId,
+          ).lean();
+          assert.equal(savedIssue.status, "NEEDS_ADMIN");
+          assert.equal(savedIssue.resolvedAt, undefined);
+          assert.equal(savedIssue.resolvedBy, undefined);
 
-        const auditCount = await AdminAudit.countDocuments({
-          targetEntityId: String(seeded.issueId),
-        });
-        assert.equal(auditCount, 0);
-      } finally {
-        await cleanSeed(seeded);
-      }
-    });
+          const auditCount = await AdminAudit.countDocuments({
+            targetEntityId: String(seeded.issueId),
+          });
+          assert.equal(auditCount, 0);
+        } finally {
+          await cleanSeed(seeded);
+        }
+      },
+    );
   },
 );

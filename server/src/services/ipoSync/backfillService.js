@@ -1,5 +1,9 @@
 const Ipo = require("../../models/Ipo");
-const { fetchBseSecurityCode } = require("../scraperService");
+const {
+  fetchBseSecurityCode,
+  fetchOpenIpos,
+  normalizeCompanyName,
+} = require("../scraperService");
 const { fetchCompanyFinancialsWithFallback } = require("./financialService");
 const { parseSourceDate } = require("./dateUtils");
 
@@ -18,19 +22,60 @@ const backfillClosedIpoListingDates = async () => {
     `[Listing Date Backfill] Found ${closedIpos.length} CLOSED IPOs without listing dates.`,
   );
 
+  // Fetch ScriptTick data once and reuse it for all IPOs.
+  let scriptTickIpos = [];
+
+  try {
+    scriptTickIpos = await fetchOpenIpos();
+  } catch (error) {
+    console.warn(
+      `[Listing Date Backfill] ScriptTick lookup failed: ${error.message}`,
+    );
+  }
+
+  const scriptTickByCompany = new Map(
+    (Array.isArray(scriptTickIpos) ? scriptTickIpos : [])
+      .filter((item) => item?.companyName)
+      .map((item) => [normalizeCompanyName(item.companyName), item]),
+  );
+
   for (const ipo of closedIpos) {
     try {
+      // Primary source: Chittorgarh
       const result = await fetchCompanyFinancialsWithFallback(
         ipo.symbol || ipo.companyName,
         ipo.companyName,
       );
 
-      const listingDate = parseSourceDate(result?.tentativeListingDate);
+      const chittorgarhListingDate = parseSourceDate(
+        result?.tentativeListingDate,
+      );
+
+      // Fallback source: ScriptTick
+      const scriptTickIpo = scriptTickByCompany.get(
+        normalizeCompanyName(ipo.companyName),
+      );
+
+      const scriptTickListingDate = parseSourceDate(
+        scriptTickIpo?.dates?.listing,
+      );
+
+      // Prefer Chittorgarh, then ScriptTick.
+      const listingDate = chittorgarhListingDate || scriptTickListingDate;
+
+      const listingDateSource = chittorgarhListingDate
+        ? "Chittorgarh"
+        : scriptTickListingDate
+          ? "ScriptTick"
+          : null;
 
       if (!listingDate || Number.isNaN(listingDate.getTime())) {
         console.warn(
-          `[Listing Date Backfill] No valid date found for ${ipo.companyName}.`,
+          `[Listing Date Backfill] No valid date found for ${ipo.companyName}. ` +
+            `(Chittorgarh: ${result?.tentativeListingDate ?? "N/A"}, ` +
+            `ScriptTick: ${scriptTickIpo?.dates?.listing ?? "N/A"})`,
         );
+
         continue;
       }
 
@@ -52,7 +97,7 @@ const backfillClosedIpoListingDates = async () => {
         updatedCount++;
 
         console.log(
-          `[Listing Date Backfill] ${ipo.companyName} → ${listingDate.toISOString()}`,
+          `[Listing Date Backfill] ${ipo.companyName} → ${listingDate.toISOString()} (${listingDateSource})`,
         );
       }
     } catch (error) {

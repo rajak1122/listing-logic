@@ -192,4 +192,20 @@ const parseSourceDate = (value, { endOfDay = false } = {}) => {
   return null;
 };
 
-module.exports = { parseSourceDate };
+const resolveTentativeListingDate = ({
+  existingListingDate,
+  chittorgarhListingDate,
+  scriptTickListingDate,
+} = {}) => {
+  return (
+    parseSourceDate(existingListingDate) ||
+    parseSourceDate(chittorgarhListingDate) ||
+    parseSourceDate(scriptTickListingDate) ||
+    null
+  );
+};
+
+module.exports = {
+  parseSourceDate,
+  resolveTentativeListingDate,
+};

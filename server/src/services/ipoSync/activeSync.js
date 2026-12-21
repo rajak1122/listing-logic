@@ -7,7 +7,7 @@ const {
   fetchBseSubscription,
 } = require("../scraperService");
 const { fetchCompanyFinancialsWithFallback } = require("./financialService");
-const { parseSourceDate } = require("./dateUtils");
+const { parseSourceDate, resolveTentativeListingDate } = require("./dateUtils");
 const {
   isFiniteNumericValue,
   isValidListingPrice,
@@ -154,6 +154,12 @@ const syncActiveIposData = async () => {
       item.companyName,
     );
 
+    const resolvedTentativeListingDate = resolveTentativeListingDate({
+      existingListingDate: existingIpo?.tentativeListingDate,
+      chittorgarhListingDate: tentativeListingDate,
+      scriptTickListingDate: item.dates?.listing,
+    });
+
     // --------------------------------
     // 5. Prepare price data
     // --------------------------------
@@ -243,8 +249,7 @@ const syncActiveIposData = async () => {
       openDate,
       closeDate,
 
-      tentativeListingDate:
-        tentativeListingDate || existingIpo?.tentativeListingDate || null,
+      tentativeListingDate: resolvedTentativeListingDate,
 
       bseScripCode: resolvedBseScripCode,
 
