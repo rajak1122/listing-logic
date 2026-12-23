@@ -40,14 +40,9 @@ test("Cron Worker: listing retries do not run on weekends", () => {
   );
 });
 
-test("Cron Worker: finalization retries include the final 6 PM attempt", () => {
+test("Cron Worker: finalization retries continue through 6:20 PM", () => {
   assert.equal(
     shouldRunFinalizationRetries(new Date("2026-12-14T11:30:00.000Z")),
-    true,
-  );
-
-  assert.equal(
-    shouldRunFinalizationRetries(new Date("2026-12-14T12:20:00.000Z")),
     true,
   );
 
@@ -58,6 +53,16 @@ test("Cron Worker: finalization retries include the final 6 PM attempt", () => {
 
   assert.equal(
     shouldRunFinalizationRetries(new Date("2026-12-14T12:40:00.000Z")),
+    true,
+  );
+
+  assert.equal(
+    shouldRunFinalizationRetries(new Date("2026-12-14T12:50:00.000Z")),
+    true,
+  );
+
+  assert.equal(
+    shouldRunFinalizationRetries(new Date("2026-12-14T13:00:00.000Z")),
     false,
   );
 });
@@ -82,6 +87,16 @@ test("Cron Worker: 6 PM runs only finalization", () => {
   ]);
 });
 
-test("Cron Worker: 6:10 PM does not run any task", () => {
-  assert.deepEqual(getDueCronTasks(new Date("2026-12-14T12:40:00.000Z")), []);
+test("Cron Worker: 6:30 PM does not run any task", () => {
+  assert.deepEqual(getDueCronTasks(new Date("2026-12-14T13:00:00.000Z")), []);
+});
+
+test("Cron Worker: finalization runs at 6:10 and 6:20 PM", () => {
+  assert.deepEqual(getDueCronTasks(new Date("2026-12-14T12:40:00.000Z")), [
+    "finalization",
+  ]);
+
+  assert.deepEqual(getDueCronTasks(new Date("2026-12-14T12:50:00.000Z")), [
+    "finalization",
+  ]);
 });

@@ -2,6 +2,7 @@ require("dotenv").config();
 
 const mongoose = require("mongoose");
 const connectDB = require("../config/db");
+const operationalIssueService = require("../services/operationalIssueService");
 
 const {
   runFullIpoSync,
@@ -69,7 +70,7 @@ const shouldRunFinalizationRetries = (date = new Date()) => {
   const currentMinute = Number(minute);
 
   const isFinalizationRetryWindow =
-    currentHour === 17 || (currentHour === 18 && currentMinute < 10);
+    currentHour === 17 || (currentHour === 18 && currentMinute < 30);
 
   return isWeekday(weekday) && isFinalizationRetryWindow;
 };
@@ -141,6 +142,24 @@ const runWorker = async () => {
 
         console.error(`[Cron Worker] ${task} task failed:`, error.message);
       }
+    }
+    // Automatically escalate all expired operational issues.
+    try {
+      const escalationResult =
+        await operationalIssueService.escalateExpiredIssues(new Date());
+
+      if (escalationResult.escalated > 0) {
+        console.log(
+          `[Cron Worker] Escalated ${escalationResult.escalated} expired issue(s) to NEEDS_ADMIN.`,
+        );
+      }
+    } catch (error) {
+      exitCode = 1;
+
+      console.error(
+        "[Cron Worker] Expired issue escalation failed:",
+        error.message,
+      );
     }
   } catch (error) {
     exitCode = 1;
