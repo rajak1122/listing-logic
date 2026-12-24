@@ -761,6 +761,11 @@ const resolveOperationalIssueByAdmin = async (req, res) => {
         ipo.finalSubscriptionCapturedAt = now;
         ipo.finalizationLastAttemptAt = now;
 
+        // Mirror the automatic finalization lifecycle transition.
+        if (ipo.status !== "LISTED") {
+          ipo.status = "CLOSED";
+        }
+
         await ipo.save({ session });
 
         // Resolve the corresponding operational issue atomically.
